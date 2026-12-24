@@ -274,7 +274,14 @@ $lock = [IO.File]::Open((Join-Path $codexRoot 'chat-merge.lock'), [IO.FileMode]:
 $scratch = Join-Path $codexRoot ('.chat-merge-staging-' + [guid]::NewGuid().ToString('N'))
 $pendingRoot = Join-Path $codexRoot '.chat-merge-pending'
 $index = $null
+$workspace = $null
 try {
+    if ($selected.Packed) {
+        . "$PSScriptRoot/VMware-Backup.ps1"
+        $workspace = New-BackupWorkspace
+        $contents = Expand-VMwareBackup $selected.Folder.FullName $workspace
+        $source = Join-Path $contents $selected.HomeFolder
+    }
     New-Item -ItemType Directory -Path $scratch | Out-Null
     $backupChats = Get-CodexChatFiles $source
     $currentChats = Get-CodexChatFiles $codexRoot
@@ -424,6 +431,7 @@ try {
             }
         } finally {
             $lock.Dispose()
+            if ($workspace) { Remove-BackupWorkspace $workspace }
         }
     }
 }

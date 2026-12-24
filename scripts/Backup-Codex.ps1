@@ -67,15 +67,31 @@ $logRoot = if ($root.Name -eq 'backups' -and $root.Parent) {
 $logPath = Join-Path $logRoot ((Split-Path $destination -Leaf) + '.log')
 Write-Host "Backup log: $logPath"
 Write-BackupLog -LogPath $logPath -Message "Backing up to $destination"
+$workspace = $null
+$contents = $destination
 try {
+    $share = $root.FullName
+    if ($root.PSDrive.DisplayRoot) { $share = $root.PSDrive.DisplayRoot }
+    if ($share.StartsWith('\\vmware-host\', [StringComparison]::OrdinalIgnoreCase)) {
+        . "$PSScriptRoot/VMware-Backup.ps1"
+        $workspace = New-BackupWorkspace
+        foreach ($source in $sources.Values) {
+            $prefix = (Get-Item -LiteralPath $source -Force).FullName.TrimEnd('\') + '\'
+            if ($workspace.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Temporary staging is inside a source folder: $source"
+            }
+        }
+        $contents = $workspace
+        Write-BackupLog $logPath "VMware shared folder detected. Staging locally in $workspace"
+    }
     $manifest = foreach ($entry in $sources.GetEnumerator()) {
         "$($entry.Key) -> $($entry.Value)"
     }
-    $manifest | Set-Content -LiteralPath (Join-Path $destination 'SOURCE-PATHS.txt') -Encoding UTF8
+    $manifest | Set-Content -LiteralPath (Join-Path $contents 'SOURCE-PATHS.txt') -Encoding UTF8
     Write-Host "Backing up to $destination"
 
     foreach ($entry in $sources.GetEnumerator()) {
-        $target = Join-Path $destination $entry.Key
+        $target = Join-Path $contents $entry.Key
         $copyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -LogPath $logPath -Status "Copying $($entry.Key)"
         if ($copyCode -ge 8) {
             throw "Robocopy failed with code $copyCode for $($entry.Value). Incomplete backup: $destination"
@@ -83,7 +99,7 @@ try {
     }
 
     foreach ($entry in $sources.GetEnumerator()) {
-        $target = Join-Path $destination $entry.Key
+        $target = Join-Path $contents $entry.Key
         $verifyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -LogPath $logPath -Status "Verifying $($entry.Key)" -Verify
         if ($verifyCode -ne 0) {
             throw "Verification reported code $verifyCode for $($entry.Value). Backup requires review: $destination"
@@ -93,11 +109,14 @@ try {
         throw "ChatGPT or Codex reopened during the backup. Close it and rerun. Backup requires review: $destination"
     }
 
-    if (!(Get-BackupHomeFolder $destination)) { throw 'Missing session folders. Backup cannot be marked restorable.' }
+    if (!(Get-BackupHomeFolder $contents)) { throw 'Missing session folders. Backup cannot be marked restorable.' }
     Write-BackupLog -LogPath $logPath -Message 'Saving SHA-256 checksums...'
     Write-Host 'Saving SHA-256 checksums...'
-    $inventory = @(Get-BackupInventory $destination)
-    $inventory | Set-Content -LiteralPath (Join-Path $destination 'SHA256.txt') -Encoding UTF8
+    $inventory = @(Get-BackupInventory $contents)
+    $inventory | Set-Content -LiteralPath (Join-Path $contents 'SHA256.txt') -Encoding UTF8
+    if ($workspace) {
+        Write-VMwareBackup -Source $contents -Destination $destination -LogPath $logPath
+    }
     "BACKUP VERIFIED - $destination", 'SHA256 required' | Set-Content -LiteralPath (Join-Path $destination 'VERIFIED.txt') -Encoding UTF8
     Write-BackupLog -LogPath $logPath -Message "BACKUP VERIFIED - $destination"
 } catch {
@@ -107,5 +126,7 @@ try {
         Write-Warning "Could not record the error in $logPath."
     }
     throw
+} finally {
+    if ($workspace) { Remove-BackupWorkspace $workspace }
 }
 Write-Output "BACKUP VERIFIED - $destination"

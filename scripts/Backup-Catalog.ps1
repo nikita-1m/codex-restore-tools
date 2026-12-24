@@ -19,6 +19,9 @@ function Get-CodexBackupDate {
 function Get-BackupHomeFolder {
     param([string]$Folder)
 
+    if (Test-Path -LiteralPath (Join-Path $Folder 'Backup.zip') -PathType Leaf) {
+        return 'Codex-home'
+    }
     $names = @('Codex-home')
     $profiles = @(Get-ChildItem -LiteralPath $Folder -Directory -Filter 'C-Users-*' |
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName '.codex') -PathType Container })
@@ -112,5 +115,9 @@ function Get-RestorableBackup {
             Write-Warning 'Different source computer. Check project locations and sign in again if prompted.'
         }
     }
-    return [pscustomobject]@{ Folder = $backup; HomeFolder = $homeFolder }
+    $packed = Test-Path -LiteralPath (Join-Path $backup.FullName 'Backup.zip') -PathType Leaf
+    if ($packed -and !(Test-Path -LiteralPath (Join-Path $backup.FullName 'SHA256.txt') -PathType Leaf)) {
+        throw 'Missing SHA256.txt for packed backup.'
+    }
+    return [pscustomobject]@{ Folder = $backup; HomeFolder = $homeFolder; Packed = $packed }
 }

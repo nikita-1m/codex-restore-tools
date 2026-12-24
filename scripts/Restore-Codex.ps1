@@ -47,152 +47,164 @@ $selectedBackup = Get-RestorableBackup -Path $BackupPath
 $backup = $selectedBackup.Folder
 $homeFolder = $selectedBackup.HomeFolder
 
-$codexRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
-$documents = [Environment]::GetFolderPath('MyDocuments')
-$targets = [ordered]@{}
-$targets.Add($homeFolder, $codexRoot)
-$optional = [ordered]@{
-    'AppData-Roaming\Codex' = (Join-Path $env:APPDATA 'Codex')
-    'Documents\ChatGPT' = (Join-Path $documents 'ChatGPT')
-    'Documents\Codex' = (Join-Path $documents 'Codex')
-}
-foreach ($entry in $optional.GetEnumerator()) {
-    if (Test-Path -LiteralPath (Join-Path $backup.FullName $entry.Key) -PathType Container) {
-        $targets.Add($entry.Key, $entry.Value)
+$workspace = $null
+$contents = $backup.FullName
+try {
+    if ($selectedBackup.Packed) {
+        . "$PSScriptRoot/VMware-Backup.ps1"
+        Test-BackupInventory $backup.FullName
+        $workspace = New-BackupWorkspace
+        $contents = Expand-VMwareBackup $backup.FullName $workspace
     }
-}
-
-$additionalRoot = Join-Path $backup.FullName 'Additional-projects'
-if (Test-Path -LiteralPath $additionalRoot -PathType Container) {
-    $additionalFolders = @(Get-ChildItem -LiteralPath $additionalRoot -Directory)
-    if ($additionalFolders.Count -ne $AdditionalProject.Count) {
-        throw "Supply the destination paths for the additional projects in backup order with -AdditionalProject. See $($backup.FullName)\SOURCE-PATHS.txt."
+    $codexRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
+    $documents = [Environment]::GetFolderPath('MyDocuments')
+    $targets = [ordered]@{}
+    $targets.Add($homeFolder, $codexRoot)
+    $optional = [ordered]@{
+        'AppData-Roaming\Codex' = (Join-Path $env:APPDATA 'Codex')
+        'Documents\ChatGPT' = (Join-Path $documents 'ChatGPT')
+        'Documents\Codex' = (Join-Path $documents 'Codex')
     }
-} elseif ($AdditionalProject.Count) {
-    throw 'This backup contains no additional projects.'
-}
-for ($index = 0; $index -lt $AdditionalProject.Count; $index++) {
-    $key = "Additional-projects\$($index + 1)"
-    if (!(Test-Path -LiteralPath (Join-Path $backup.FullName $key) -PathType Container)) {
-        throw "The backup is missing $key."
-    }
-    $targets.Add($key, $AdditionalProject[$index])
-}
-
-$id = '{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), ([guid]::NewGuid().ToString('N').Substring(0, 8))
-$plan = foreach ($entry in $targets.GetEnumerator()) {
-    if ($entry.Value -notmatch '^[a-zA-Z]:\\') {
-        throw "Expected an absolute local Windows path: $($entry.Value)"
-    }
-    $target = [IO.Path]::GetFullPath($entry.Value).TrimEnd('\')
-    $parent = Split-Path -Path $target -Parent
-    $leaf = Split-Path -Path $target -Leaf
-    if (!$parent -or !$leaf -or $target -eq $env:USERPROFILE) {
-        throw "Unsafe restore destination: $target"
-    }
-    $existing = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
-    if ($existing -and (!$existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
-        throw "Expected a regular destination folder: $target"
-    }
-    [pscustomobject]@{
-        Source = Join-Path $backup.FullName $entry.Key
-        Target = $target
-        Parent = $parent
-        Leaf = $leaf
-        Stage = Join-Path $parent ".cr-$id"
-        Previous = Join-Path $parent "$leaf.before-codex-restore-$id"
-        SavedPrevious = $false
-        Activated = $false
-    }
-}
-foreach ($item in $plan) {
-    foreach ($path in $item.Target, $item.Stage, $item.Previous) {
-        if ($path.Length -ge 248) { throw "Restore folder too long for Windows PowerShell. Use a shorter destination: $path" }
-    }
-    $targetPrefix = $item.Target + '\'
-    $backupPrefix = $backup.FullName.TrimEnd('\') + '\'
-    if ($backupPrefix.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase) -or
-        $targetPrefix.StartsWith($backupPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Restore destination overlaps the backup: $($item.Target)"
-    }
-    foreach ($other in $plan) {
-        if ($item -ne $other -and ($other.Target + '\').StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-            throw "Restore destinations overlap: $($item.Target), $($other.Target)"
+    foreach ($entry in $optional.GetEnumerator()) {
+        if (Test-Path -LiteralPath (Join-Path $contents $entry.Key) -PathType Container) {
+            $targets.Add($entry.Key, $entry.Value)
         }
     }
-}
 
-$config = Join-Path $backup.FullName "$homeFolder\config.toml"
-if ((Test-Path -LiteralPath $config) -and (Select-String -LiteralPath $config -Pattern '[a-z]:[\\/]' -Quiet)) {
-    Write-Warning 'Saved config.toml contains absolute paths. Review project trust entries and executable paths after restore.'
-}
-Write-Output "Selected backup: $($backup.FullName)"
-Write-Output "  $(Get-CodexBackupDate $backup)"
-foreach ($item in $plan) {
-    Write-Output "  $($item.Source) -> $($item.Target)"
-}
-if ($ChooseBackup -or $ConfirmLatest) {
-    Write-Host 'Use a ChatGPT build at least as recent as the backup.'
-    if ((Read-Host 'Apply the restore shown above? [y/N]') -ne 'Y') {
-        Write-Output 'Restore canceled.'
+    $additionalRoot = Join-Path $contents 'Additional-projects'
+    if (Test-Path -LiteralPath $additionalRoot -PathType Container) {
+        $additionalFolders = @(Get-ChildItem -LiteralPath $additionalRoot -Directory)
+        if ($additionalFolders.Count -ne $AdditionalProject.Count) {
+            throw "Supply the destination paths for the additional projects in backup order with -AdditionalProject. See $($backup.FullName)\SOURCE-PATHS.txt."
+        }
+    } elseif ($AdditionalProject.Count) {
+        throw 'This backup contains no additional projects.'
+    }
+    for ($index = 0; $index -lt $AdditionalProject.Count; $index++) {
+        $key = "Additional-projects\$($index + 1)"
+        if (!(Test-Path -LiteralPath (Join-Path $contents $key) -PathType Container)) {
+            throw "The backup is missing $key."
+        }
+        $targets.Add($key, $AdditionalProject[$index])
+    }
+
+    $id = '{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), ([guid]::NewGuid().ToString('N').Substring(0, 8))
+    $plan = foreach ($entry in $targets.GetEnumerator()) {
+        if ($entry.Value -notmatch '^[a-zA-Z]:\\') {
+            throw "Expected an absolute local Windows path: $($entry.Value)"
+        }
+        $target = [IO.Path]::GetFullPath($entry.Value).TrimEnd('\')
+        $parent = Split-Path -Path $target -Parent
+        $leaf = Split-Path -Path $target -Leaf
+        if (!$parent -or !$leaf -or $target -eq $env:USERPROFILE) {
+            throw "Unsafe restore destination: $target"
+        }
+        $existing = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+        if ($existing -and (!$existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw "Expected a regular destination folder: $target"
+        }
+        [pscustomobject]@{
+            Source = Join-Path $contents $entry.Key
+            Target = $target
+            Parent = $parent
+            Leaf = $leaf
+            Stage = Join-Path $parent ".cr-$id-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+            Previous = Join-Path $parent "$leaf.before-codex-restore-$id"
+            SavedPrevious = $false
+            Activated = $false
+        }
+    }
+    foreach ($item in $plan) {
+        foreach ($path in $item.Target, $item.Stage, $item.Previous) {
+            if ($path.Length -ge 248) { throw "Restore folder too long for Windows PowerShell. Use a shorter destination: $path" }
+        }
+        $targetPrefix = $item.Target + '\'
+        $backupPrefix = $backup.FullName.TrimEnd('\') + '\'
+        if ($backupPrefix.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+            $targetPrefix.StartsWith($backupPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Restore destination overlaps the backup: $($item.Target)"
+        }
+        foreach ($other in $plan) {
+            if ($item -ne $other -and ($other.Target + '\').StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Restore destinations overlap: $($item.Target), $($other.Target)"
+            }
+        }
+    }
+
+    $config = Join-Path $contents "$homeFolder\config.toml"
+    if ((Test-Path -LiteralPath $config) -and (Select-String -LiteralPath $config -Pattern '[a-z]:[\\/]' -Quiet)) {
+        Write-Warning 'Saved config.toml contains absolute paths. Review project trust entries and executable paths after restore.'
+    }
+    Write-Output "Selected backup: $($backup.FullName)"
+    Write-Output "  $(Get-CodexBackupDate $backup)"
+    foreach ($item in $plan) {
+        Write-Output "  $($item.Source.Replace($contents, $backup.FullName)) -> $($item.Target)"
+    }
+    if ($ChooseBackup -or $ConfirmLatest) {
+        Write-Host 'Use a ChatGPT build at least as recent as the backup.'
+        if ((Read-Host 'Apply the restore shown above? [y/N]') -ne 'Y') {
+            Write-Output 'Restore canceled.'
+            return
+        }
+    } elseif (!$Apply) {
+        Write-Output 'Preview only. Update ChatGPT to the backup version or newer, close ChatGPT and Codex, then rerun with -Apply.'
         return
     }
-} elseif (!$Apply) {
-    Write-Output 'Preview only. Update ChatGPT to the backup version or newer, close ChatGPT and Codex, then rerun with -Apply.'
-    return
-}
 
-Assert-AppClosed
-. "$PSScriptRoot/Integrity.ps1"
-Test-BackupInventory $backup.FullName
-Write-Host 'Starting restore. Staging and verification progress will appear below.'
-foreach ($item in $plan) {
-    New-Item -ItemType Directory -Path $item.Stage | Out-Null
-    $copyCode = Invoke-RobocopyWithProgress -Source $item.Source -Destination $item.Stage -Status "Staging $($item.Target)"
-    if ($copyCode -ge 8) {
-        throw "Staging failed with code $copyCode. Live folders were untouched. Staging: $($item.Stage)"
-    }
-    $verifyCode = Invoke-RobocopyWithProgress -Source $item.Source -Destination $item.Stage -Status "Verifying staged copy for $($item.Target)" -Verify
-    if ($verifyCode -ne 0) {
-        throw "Staging verification reported code $verifyCode. Live folders were untouched. Staging: $($item.Stage)"
-    }
-}
-
-Assert-AppClosed
-try {
+    Assert-AppClosed
+    . "$PSScriptRoot/Integrity.ps1"
+    if (!$selectedBackup.Packed) { Test-BackupInventory $backup.FullName }
+    Write-Host 'Starting restore. Staging and verification progress will appear below.'
     foreach ($item in $plan) {
-        Write-Host "Activating $($item.Target)..."
-        if (Test-Path -LiteralPath $item.Target) {
-            Rename-Item -LiteralPath $item.Target -NewName (Split-Path -Path $item.Previous -Leaf)
-            $item.SavedPrevious = $true
+        New-Item -ItemType Directory -Path $item.Stage | Out-Null
+        $copyCode = Invoke-RobocopyWithProgress -Source $item.Source -Destination $item.Stage -Status "Staging $($item.Target)"
+        if ($copyCode -ge 8) {
+            throw "Staging failed with code $copyCode. Live folders were untouched. Staging: $($item.Stage)"
         }
-        Rename-Item -LiteralPath $item.Stage -NewName $item.Leaf
-        $item.Activated = $true
-    }
-} catch {
-    $restoreError = $_
-    $recoveryErrors = for ($index = $plan.Count - 1; $index -ge 0; $index--) {
-        $item = $plan[$index]
-        try {
-            if ($item.Activated) {
-                Rename-Item -LiteralPath $item.Target -NewName (Split-Path -Path $item.Stage -Leaf)
-            }
-            if ($item.SavedPrevious) {
-                Rename-Item -LiteralPath $item.Previous -NewName $item.Leaf
-            }
-        } catch {
-            "$($item.Target) (prior folder: $($item.Previous)): $($_.Exception.Message)"
+        $verifyCode = Invoke-RobocopyWithProgress -Source $item.Source -Destination $item.Stage -Status "Verifying staged copy for $($item.Target)" -Verify
+        if ($verifyCode -ne 0) {
+            throw "Staging verification reported code $verifyCode. Live folders were untouched. Staging: $($item.Stage)"
         }
     }
-    if ($recoveryErrors) {
-        throw "Restore failed: $($restoreError.Exception.Message). Recovery needs attention: $($recoveryErrors -join '; ')"
-    }
-    throw "Restore failed. Original folders are back in place. $($restoreError.Exception.Message)"
-}
 
-foreach ($item in $plan) {
-    if ($item.SavedPrevious) {
-        Write-Output "Snapshot copy kept: $($item.Previous)"
+    Assert-AppClosed
+    try {
+        foreach ($item in $plan) {
+            Write-Host "Activating $($item.Target)..."
+            if (Test-Path -LiteralPath $item.Target) {
+                Rename-Item -LiteralPath $item.Target -NewName (Split-Path -Path $item.Previous -Leaf)
+                $item.SavedPrevious = $true
+            }
+            Rename-Item -LiteralPath $item.Stage -NewName $item.Leaf
+            $item.Activated = $true
+        }
+    } catch {
+        $restoreError = $_
+        $recoveryErrors = for ($index = $plan.Count - 1; $index -ge 0; $index--) {
+            $item = $plan[$index]
+            try {
+                if ($item.Activated) {
+                    Rename-Item -LiteralPath $item.Target -NewName (Split-Path -Path $item.Stage -Leaf)
+                }
+                if ($item.SavedPrevious) {
+                    Rename-Item -LiteralPath $item.Previous -NewName $item.Leaf
+                }
+            } catch {
+                "$($item.Target) (prior folder: $($item.Previous)): $($_.Exception.Message)"
+            }
+        }
+        if ($recoveryErrors) {
+            throw "Restore failed: $($restoreError.Exception.Message). Recovery needs attention: $($recoveryErrors -join '; ')"
+        }
+        throw "Restore failed. Original folders are back in place. $($restoreError.Exception.Message)"
     }
+
+    foreach ($item in $plan) {
+        if ($item.SavedPrevious) {
+            Write-Output "Snapshot copy kept: $($item.Previous)"
+        }
+    }
+    Write-Output 'RESTORE COMPLETE. Open ChatGPT and check a recent local chat and its project files.'
+} finally {
+    if ($workspace) { Remove-BackupWorkspace $workspace }
 }
-Write-Output 'RESTORE COMPLETE. Open ChatGPT and check a recent local chat and its project files.'
