@@ -1,46 +1,82 @@
-﻿# Codex Backup and Restore
+# Codex Backup and Restore
 
-Back up local Codex data, restore a snapshot or merge chat histories on Windows. Use Windows PowerShell 5.1 and Robocopy. Chat merging also requires a compatible Codex app server.
+A Windows utility for backing up, restoring and merging local OpenAI Codex conversations and workspaces across machines and virtual environments.
 
-## Quick start
+## Why I built this
 
-1. Put this folder on storage that survives a rollback, outside the folders being backed up. For a VM, open the shared folder from the guest. Windows resolves the account and destinations on the computer running the launcher.
-2. Exit ChatGPT and the Codex CLI. Double-click **Codex Backup and Restore.cmd**.
-3. Choose **B** and wait for **BACKUP VERIFIED**. Choose **O** to see the backups. Each snapshot includes the source computer name and local timestamp.
-4. To restore, install the same or a newer app version and close it. Use **R** for the latest verified timestamp or **M** to select a backup. Check the source machine and every destination. Enter **Y** to replace those folders.
-5. After **RESTORE COMPLETE**, review paths in config.toml, reopen the app, sign in if needed and check recent chats and project files. Reopen relocated workspaces from their new locations. Old paths in settings, databases and chat history are preserved.
+I built this tool while working with virtual machines for automated testing of desktop applications. Frequently reverting VMs to earlier snapshots meant losing local Codex conversations, configurations and project files created since the snapshot.
 
-The launcher creates `backups\` beside itself. Git ignores this directory. Keep a separate copy before deleting the checkout or cleaning ignored files. Backups may contain credentials, private conversations and project files. Use trusted storage and restore only trusted backups.
+I wanted a way to preserve my work between rollbacks and transfer conversations between my VM and host machine without losing progress on either.
 
-## What is included
+## Features
 
-| Backup folder | Destination on this PC |
-| --- | --- |
-| Codex-home | CODEX_HOME if configured, otherwise %USERPROFILE%\.codex |
-| AppData-Roaming\Codex | %APPDATA%\Codex |
-| Documents\ChatGPT | ChatGPT under the Windows Documents folder |
-| Documents\Codex | Codex under the Windows Documents folder |
+- Create timestamped backups with SHA-256 integrity verification.
+- Restore previous backups with the option to roll back changes.
+- Merge conversation histories between machines while avoiding duplicates.
+- Automatically detect Windows user directories and Codex installations.
+- Preview restore and merge operations before applying changes.
+- Resume interrupted chat imports.
 
-Optional folders are included when present. The catalog also recognizes the older profile-based layout. A full restore replaces each selected directory as a unit. Use local drive paths for restore targets. For a redirected network Documents folder, check the preview first. The restore helper rejects UNC targets.
+## Getting started
 
-## Verification and recovery
+Download or clone the repository and double-click `Codex Backup and Restore.cmd`.
 
-**V** compares new backups against their saved SHA-256 file hashes and directory list. Legacy copies without hashes get a layout and marker check only. Robocopy checks the copies before the completion marker is written. Incomplete timestamped copies are excluded from selection. Linked content can prevent checksum verification. Use a short backup root if the file system or application rejects deep paths.
+Requires Windows PowerShell 5.1 and Robocopy, both included with modern Windows installations. Chat merging also requires a compatible Codex installation.
 
-During restore, each folder is staged and checked before activation. To undo a restore, close the apps, move each activated folder aside and rename its printed `.before-codex-restore-` sibling to the original name. For a previously absent folder, just move the restored folder aside.
+| Option | Action |
+|---|---|
+| **B** | Create and verify a backup |
+| **R** | Restore the latest verified backup |
+| **M** | Manually select a backup to restore |
+| **C** | Merge conversations from a backup |
+| **V** | Verify an existing backup |
+| **O** | Open the backups folder |
+| **Q** | Quit |
 
-**C** previews a chat-only merge. Missing chats are imported. A longer matching history replaces the active version after verification, preserving the shorter copy in the archive. Diverging versions stay separate. Check skipped chats and retain the source backup. After an interrupted import, select the same backup again to retry.
+Close ChatGPT and Codex before performing a backup, restore or merge.
 
-## PowerShell
+Backups are stored in the `backups/` subfolder, which is excluded from Git. When working with VMs, keep the tool in a shared folder that survives snapshot rollbacks.
 
-Run from the checkout in a separate Windows PowerShell window. The first example previews a restore. The second opens a picker in another backup collection. The third checks a single snapshot.
+## What gets backed up?
 
-```powershell
-.\scripts\Restore-Codex.ps1
-.\scripts\Restore-Codex.ps1 -BackupRoot 'D:\Backups' -ChooseBackup
-.\scripts\Verify-Codex.ps1 -BackupPath 'D:\Backups\20260101-120000000-Codex-PC'
-```
+- Codex home directory (`.codex`), including conversations, settings, skills and memories
+- Codex roaming application data
+- `Documents/ChatGPT`
+- `Documents/Codex`
+- Additional project directories specified through PowerShell
 
-Use `-BackupRoot` with Backup-Codex.ps1 to write to an existing alternate folder. Use `-BackupPath` with Restore-Codex.ps1 or Merge-CodexChats.ps1 to preview a specific backup. Add `-Apply` only after reviewing that exact selection. For projects outside the standard folders, pass an array of paths with `-AdditionalProject` during backup and supply the corresponding destinations in the same order during restore. See SOURCE-PATHS.txt inside the snapshot.
+## Merging conversations across machines
 
-Keep the checkout outside Codex home. If using SKILL.md from an installed skill directory, point the skill at this external checkout.
+For example, to transfer conversations from a VM to your host machine:
+
+1. Place the tool in a shared folder accessible from both machines.
+2. Create a backup on the VM using **B**.
+3. Open the launcher on the host machine and select **C**.
+4. Choose the VM backup, review the proposed changes and confirm the merge.
+
+The same process works in reverse.
+
+| Conversation history | Merge behaviour |
+|---|---|
+| Missing locally | Imported |
+| Identical on both machines | Skipped |
+| Local version contains additional messages | Local version retained |
+| Backup contains additional messages | Longer version imported and shorter version archived |
+| Both versions have diverged | Both versions preserved |
+
+Chat merging is performed manually. Referenced project files and machine-specific paths may need to be configured separately.
+
+## How it works
+
+The tool uses PowerShell and Robocopy to copy and verify files. Full restores are staged and verified before replacing existing directories, with previous copies retained for recovery.
+
+Chat merging uses the Codex app server to compare conversation histories and determine which versions to keep. Conversations that cannot be reliably compared are flagged for review.
+
+## Limitations
+
+- Currently supports Windows only.
+- Cross-machine merging is still undergoing testing.
+- Restoring onto another machine may require signing in again and updating project paths.
+- Compatibility may vary between Codex versions.
+
+> **Note:** Backups may contain authentication credentials, private conversations and project files. Keep them in a secure location.
