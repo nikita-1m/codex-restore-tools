@@ -57,15 +57,30 @@ function Write-CopyStatusLine {
     }
 }
 
+function Write-BackupLog {
+    param([string]$LogPath, [string]$Message)
+
+    $line = '[{0:yyyy-MM-dd HH:mm:ss}] {1}' -f (Get-Date), $Message
+    # Match Robocopy's /UNILOG+ encoding so the same file can be followed live.
+    [IO.File]::AppendAllText($LogPath, $line + [Environment]::NewLine, [Text.Encoding]::Unicode)
+}
+
 function Invoke-RobocopyWithProgress {
     param(
         [string]$Source,
         [string]$Destination,
         [string]$Status,
-        [switch]$Verify
+        [switch]$Verify,
+        [string]$LogPath
     )
 
-    $options = @('/E', '/XJ', '/SL', '/R:1', '/W:1', '/COPY:DAT', '/DCOPY:DAT', '/NP', '/NFL', '/NDL')
+    $options = @('/E', '/XJ', '/SL', '/R:1', '/W:1', '/COPY:DAT', '/DCOPY:DAT', '/NP')
+    if ($LogPath) {
+        Write-BackupLog -LogPath $LogPath -Message $Status
+        $options += @('/V', '/FP', '/TS', '/BYTES', ('/UNILOG+:"{0}"' -f $LogPath))
+    } else {
+        $options += @('/NFL', '/NDL')
+    }
     if ($Verify) {
         $options += '/L'
     }
@@ -110,6 +125,11 @@ function Invoke-RobocopyWithProgress {
         $output = $stdout.GetAwaiter().GetResult()
         $errors = $stderr.GetAwaiter().GetResult()
         $failed = $exitCode -ge 8 -or ($Verify -and $exitCode -ne 0)
+        if ($LogPath) {
+            if ($errors) { Write-BackupLog -LogPath $LogPath -Message $errors }
+            if ($failed -and $output) { Write-BackupLog -LogPath $LogPath -Message $output }
+            Write-BackupLog -LogPath $LogPath -Message "$Status finished in $($timer.Elapsed) with Robocopy code $exitCode."
+        }
         $outcome = if ($failed) { "Failed (code $exitCode)" } else { 'Done.' }
         if ($liveLine) {
             $elapsed = $timer.Elapsed

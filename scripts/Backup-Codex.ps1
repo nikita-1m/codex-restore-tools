@@ -58,34 +58,54 @@ foreach ($source in $sources.Values) {
 
 $destination = Join-Path $root.FullName ('{0}-Codex-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmssfff'), $env:COMPUTERNAME)
 New-Item -ItemType Directory -Path $destination | Out-Null
-$manifest = foreach ($entry in $sources.GetEnumerator()) {
-    "$($entry.Key) -> $($entry.Value)"
+$logRoot = if ($root.Name -eq 'backups' -and $root.Parent) {
+    Join-Path $root.Parent.FullName 'logs'
+} else {
+    Join-Path $root.FullName 'logs'
 }
-$manifest | Set-Content -LiteralPath (Join-Path $destination 'SOURCE-PATHS.txt') -Encoding UTF8
-Write-Host "Backing up to $destination"
-
-foreach ($entry in $sources.GetEnumerator()) {
-    $target = Join-Path $destination $entry.Key
-    $copyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -Status "Copying $($entry.Key)"
-    if ($copyCode -ge 8) {
-        throw "Robocopy failed with code $copyCode for $($entry.Value). Incomplete backup: $destination"
+[IO.Directory]::CreateDirectory($logRoot) | Out-Null
+$logPath = Join-Path $logRoot ((Split-Path $destination -Leaf) + '.log')
+Write-Host "Backup log: $logPath"
+Write-BackupLog -LogPath $logPath -Message "Backing up to $destination"
+try {
+    $manifest = foreach ($entry in $sources.GetEnumerator()) {
+        "$($entry.Key) -> $($entry.Value)"
     }
-}
+    $manifest | Set-Content -LiteralPath (Join-Path $destination 'SOURCE-PATHS.txt') -Encoding UTF8
+    Write-Host "Backing up to $destination"
 
-foreach ($entry in $sources.GetEnumerator()) {
-    $target = Join-Path $destination $entry.Key
-    $verifyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -Status "Verifying $($entry.Key)" -Verify
-    if ($verifyCode -ne 0) {
-        throw "Verification reported code $verifyCode for $($entry.Value). Backup requires review: $destination"
+    foreach ($entry in $sources.GetEnumerator()) {
+        $target = Join-Path $destination $entry.Key
+        $copyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -LogPath $logPath -Status "Copying $($entry.Key)"
+        if ($copyCode -ge 8) {
+            throw "Robocopy failed with code $copyCode for $($entry.Value). Incomplete backup: $destination"
+        }
     }
-}
-if (Get-Process -Name 'ChatGPT', 'Codex' -ErrorAction SilentlyContinue) {
-    throw "ChatGPT or Codex reopened during the backup. Close it and rerun. Backup requires review: $destination"
-}
 
-if (!(Get-BackupHomeFolder $destination)) { throw 'Missing session folders. Backup cannot be marked restorable.' }
-Write-Host 'Saving SHA-256 checksums...'
-$inventory = @(Get-BackupInventory $destination)
-$inventory | Set-Content -LiteralPath (Join-Path $destination 'SHA256.txt') -Encoding UTF8
-"BACKUP VERIFIED - $destination", 'SHA256 required' | Set-Content -LiteralPath (Join-Path $destination 'VERIFIED.txt') -Encoding UTF8
+    foreach ($entry in $sources.GetEnumerator()) {
+        $target = Join-Path $destination $entry.Key
+        $verifyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -LogPath $logPath -Status "Verifying $($entry.Key)" -Verify
+        if ($verifyCode -ne 0) {
+            throw "Verification reported code $verifyCode for $($entry.Value). Backup requires review: $destination"
+        }
+    }
+    if (Get-Process -Name 'ChatGPT', 'Codex' -ErrorAction SilentlyContinue) {
+        throw "ChatGPT or Codex reopened during the backup. Close it and rerun. Backup requires review: $destination"
+    }
+
+    if (!(Get-BackupHomeFolder $destination)) { throw 'Missing session folders. Backup cannot be marked restorable.' }
+    Write-BackupLog -LogPath $logPath -Message 'Saving SHA-256 checksums...'
+    Write-Host 'Saving SHA-256 checksums...'
+    $inventory = @(Get-BackupInventory $destination)
+    $inventory | Set-Content -LiteralPath (Join-Path $destination 'SHA256.txt') -Encoding UTF8
+    "BACKUP VERIFIED - $destination", 'SHA256 required' | Set-Content -LiteralPath (Join-Path $destination 'VERIFIED.txt') -Encoding UTF8
+    Write-BackupLog -LogPath $logPath -Message "BACKUP VERIFIED - $destination"
+} catch {
+    try {
+        Write-BackupLog -LogPath $logPath -Message "BACKUP FAILED - $($_.Exception.Message)"
+    } catch {
+        Write-Warning "Could not record the error in $logPath."
+    }
+    throw
+}
 Write-Output "BACKUP VERIFIED - $destination"
