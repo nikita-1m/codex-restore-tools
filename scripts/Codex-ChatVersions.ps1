@@ -66,6 +66,29 @@ function Read-RolloutHeader {
     }
 }
 
+function Assert-RolloutBody {
+    param([IO.Stream]$Stream, [string]$FileName)
+
+    # Codex may index a valid prefix and silently ignore a damaged record.
+    $reader = [IO.StreamReader]::new($Stream, [Text.UTF8Encoding]::new($false, $true), $false)
+    $lineNumber = 1
+    try {
+        while ($null -ne ($line = $reader.ReadLine())) {
+            $lineNumber++
+            try {
+                $record = ConvertFrom-Json -InputObject $line -ErrorAction Stop
+            } catch {
+                throw "Invalid JSON in $FileName at line $lineNumber."
+            }
+            if ($line -notmatch '^\s*\{' -or !$record.type -or $null -eq $record.payload) {
+                throw "Invalid rollout record in $FileName at line $lineNumber."
+            }
+        }
+    } finally {
+        $reader.Dispose()
+    }
+}
+
 function Get-ChatVersionHeader {
     param($Entry)
 
@@ -79,6 +102,7 @@ function Get-ChatVersionHeader {
             if ($record.type -ne 'session_meta' -or $record.payload.id -ne $Entry.ChatId) {
                 throw 'A rollout header does not match its filename chat ID.'
             }
+            Assert-RolloutBody $stream $Entry.File.Name
             $Entry | Add-Member -NotePropertyName Header -NotePropertyValue $record.payload
         } finally {
             $stream.Dispose()
@@ -221,8 +245,43 @@ function Register-ChatVersion {
     $receipt.Dispose()
 }
 
+function Get-ChatWarningTitles {
+    param([string[]]$Roots)
+
+    # Read local names first so the last saved backup name takes precedence.
+    $titles = @{}
+    foreach ($root in $Roots) {
+        $path = Join-Path $root 'session_index.jsonl'
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        try {
+            foreach ($line in [IO.File]::ReadLines((ConvertTo-WindowsFilePath $path))) {
+                try {
+                    $row = ConvertFrom-Json -InputObject $line -ErrorAction Stop
+                } catch {
+                    continue
+                }
+                if ($row.id -is [string] -and $row.thread_name -is [string]) {
+                    $title = ($row.thread_name -replace '[\s\p{Cc}]+', ' ').Trim()
+                    if ($title) { $titles[$row.id] = $title }
+                }
+            }
+        } catch {
+            Write-Warning "Could not read chat titles from $path."
+        }
+    }
+    return $titles
+}
+
+function Format-ChatWarningLabel {
+    param($Titles, [string]$Id, [string]$OriginalId = $Id)
+
+    $title = $Titles[$OriginalId]
+    if (!$title) { return $Id }
+    return '"{0}" ({1})' -f $title, $Id
+}
+
 function New-CodexChatMergePlan {
-    param([string]$Root, $CurrentChats, $BackupChats, [string]$Scratch)
+    param([string]$Root, $CurrentChats, $BackupChats, [string]$Scratch, $WarningTitles)
 
     Assert-MergeAppClosed
     $current = New-ChatVersionContext (Join-Path $Scratch 'current') $CurrentChats
@@ -306,7 +365,7 @@ function New-CodexChatMergePlan {
                     Archived = $archived; Superseded = $superseded; Name = $name; Digest = $incoming.Digest
                 })
             } catch {
-                Write-Warning "Skipped chat $id. $($_.Exception.Message)"
+                Write-Warning "Skipped chat $(Format-ChatWarningLabel $WarningTitles $id). $($_.Exception.Message)"
                 $skipped++
             }
         }

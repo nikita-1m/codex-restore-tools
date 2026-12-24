@@ -208,6 +208,7 @@ function Read-PendingChatImport {
         if (!$recorded -or (Get-ChatEntryDigest $entry) -ne $recorded.Value) {
             throw "Pending rollout does not match the saved receipt: $($entry.File.FullName)"
         }
+        $null = Get-ChatVersionHeader $entry
     }
     $receipt | Add-Member -NotePropertyName Entries -NotePropertyValue $entries
     $receipt | Add-Member -NotePropertyName PendingDirectory -NotePropertyValue $Directory
@@ -286,7 +287,8 @@ try {
             }
         }
     })
-    $plan = New-CodexChatMergePlan $codexRoot $currentChats $backupChats $scratch
+    $warningTitles = Get-ChatWarningTitles @($codexRoot, $source)
+    $plan = New-CodexChatMergePlan $codexRoot $currentChats $backupChats $scratch $warningTitles
     $changes = $pending + $plan.Changes.ToArray()
     $add = @($changes | Where-Object Action -EQ 'Add').Count
     $promote = @($changes | Where-Object Action -EQ 'Promote').Count
@@ -299,6 +301,9 @@ try {
         Write-Warning "$($plan.Skipped) chats could not be prepared safely. Their existing and backed-up copies are preserved."
     }
     if (!$changes.Count) {
+        if ($plan.Skipped) {
+            throw "Chat merge needs review. $($plan.Skipped) chats could not be prepared. Keep the source backup."
+        }
         Write-Output 'No chat versions to merge.'
         return
     }
@@ -369,12 +374,12 @@ try {
                     $null = Invoke-CodexIndexRequest $index 'thread/archive' @{ threadId = $oldId }
                 } else {
                     $null = Invoke-CodexIndexRequest $index 'thread/unsubscribe' @{ threadId = $oldId }
-                    Write-Warning "Kept chat $oldId active because its history no longer matches the preview."
+                    Write-Warning "Kept chat $(Format-ChatWarningLabel $warningTitles $oldId) active because its history no longer matches the preview."
                 }
             }
             $added[$id] = $change
         } catch {
-            Write-Warning "Chat version $id could not finish importing. $($_.Exception.Message)"
+            Write-Warning "Chat version $(Format-ChatWarningLabel $warningTitles $id $change.OriginalId) could not finish importing. $($_.Exception.Message)"
             $failed++
         }
     }
@@ -392,7 +397,7 @@ try {
                 $finished = Join-Path $scratch "complete-$id"
                 [IO.Directory]::Move((ConvertTo-WindowsFilePath $change.PendingDirectory), (ConvertTo-WindowsFilePath $finished))
             } catch {
-                Write-Warning "Chat version $id could not finish importing. $($_.Exception.Message)"
+                Write-Warning "Chat version $(Format-ChatWarningLabel $warningTitles $id $change.OriginalId) could not finish importing. $($_.Exception.Message)"
                 $added.Remove($id)
                 $failed++
             }
