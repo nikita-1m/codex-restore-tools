@@ -1,0 +1,91 @@
+﻿[CmdletBinding()]
+param(
+    [string]$BackupRoot,
+    [string[]]$AdditionalProject = @()
+)
+
+$ErrorActionPreference = 'Stop'
+if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
+    $BackupRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'backups'
+}
+. (Join-Path $PSScriptRoot 'Copy-WithProgress.ps1')
+
+if (Get-Process -Name 'ChatGPT', 'Codex' -ErrorAction SilentlyContinue) {
+    throw 'Fully exit ChatGPT and the Codex CLI, then run this script again from a separate PowerShell window.'
+}
+
+$codexRoot = if ($env:CODEX_HOME) {
+    $env:CODEX_HOME
+} else {
+    Join-Path $env:USERPROFILE '.codex'
+}
+$documents = [Environment]::GetFolderPath('MyDocuments')
+$sources = [ordered]@{ 'Codex-home' = $codexRoot }
+$optional = [ordered]@{
+    'AppData-Roaming\Codex' = (Join-Path $env:APPDATA 'Codex')
+    'Documents\ChatGPT' = (Join-Path $documents 'ChatGPT')
+    'Documents\Codex' = (Join-Path $documents 'Codex')
+}
+foreach ($entry in $optional.GetEnumerator()) {
+    if (Test-Path -LiteralPath $entry.Value -PathType Container) {
+        $sources.Add($entry.Key, $entry.Value)
+    }
+}
+for ($index = 0; $index -lt $AdditionalProject.Count; $index++) {
+    $sources.Add("Additional-projects\$($index + 1)", $AdditionalProject[$index])
+}
+
+. "$PSScriptRoot/Integrity.ps1"
+. "$PSScriptRoot/Backup-Catalog.ps1"
+if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
+    [IO.Directory]::CreateDirectory($BackupRoot) | Out-Null
+}
+$root = Get-Item -LiteralPath $BackupRoot
+if (!$root.PSIsContainer) {
+    throw "Backup destination must be an existing folder: $BackupRoot"
+}
+foreach ($source in $sources.Values) {
+    $folder = Get-Item -LiteralPath $source -Force
+    if (!$folder.PSIsContainer) {
+        throw "Backup source must be a folder: $source"
+    }
+    $sourcePath = $folder.FullName.TrimEnd('\') + '\'
+    $destinationPath = $root.FullName.TrimEnd('\') + '\'
+    if ($destinationPath.StartsWith($sourcePath, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Backup destination is inside a source folder: $source"
+    }
+}
+
+$destination = Join-Path $root.FullName ('{0}-Codex-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmssfff'), $env:COMPUTERNAME)
+New-Item -ItemType Directory -Path $destination | Out-Null
+$manifest = foreach ($entry in $sources.GetEnumerator()) {
+    "$($entry.Key) -> $($entry.Value)"
+}
+$manifest | Set-Content -LiteralPath (Join-Path $destination 'SOURCE-PATHS.txt') -Encoding UTF8
+Write-Host "Backing up to $destination"
+
+foreach ($entry in $sources.GetEnumerator()) {
+    $target = Join-Path $destination $entry.Key
+    $copyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -Status "Copying $($entry.Key)"
+    if ($copyCode -ge 8) {
+        throw "Robocopy failed with code $copyCode for $($entry.Value). Incomplete backup: $destination"
+    }
+}
+
+foreach ($entry in $sources.GetEnumerator()) {
+    $target = Join-Path $destination $entry.Key
+    $verifyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -Status "Verifying $($entry.Key)" -Verify
+    if ($verifyCode -ne 0) {
+        throw "Verification reported code $verifyCode for $($entry.Value). Backup requires review: $destination"
+    }
+}
+if (Get-Process -Name 'ChatGPT', 'Codex' -ErrorAction SilentlyContinue) {
+    throw "ChatGPT or Codex reopened during the backup. Close it and rerun. Backup requires review: $destination"
+}
+
+if (!(Get-BackupHomeFolder $destination)) { throw 'Missing session folders. Backup cannot be marked restorable.' }
+Write-Host 'Saving SHA-256 checksums...'
+$inventory = @(Get-BackupInventory $destination)
+$inventory | Set-Content -LiteralPath (Join-Path $destination 'SHA256.txt') -Encoding UTF8
+"BACKUP VERIFIED - $destination", 'SHA256 required' | Set-Content -LiteralPath (Join-Path $destination 'VERIFIED.txt') -Encoding UTF8
+Write-Output "BACKUP VERIFIED - $destination"

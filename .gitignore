@@ -1,0 +1,13 @@
+/backups/
+/logs/
+/temp/
+**/.codex/
+**/Codex-home/
+**/auth.json
+**/SOURCE-PATHS.txt
+**/VERIFIED.txt
+**/*.sqlite*
+**/*.jsonl*
+.env*
+*.local.*
+*-Codex-*/
