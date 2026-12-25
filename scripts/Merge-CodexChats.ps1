@@ -2,7 +2,11 @@
 param(
     [string]$BackupRoot,
     [string]$BackupPath,
-    [switch]$Apply
+    [switch]$Apply,
+    [switch]$MainOnly,
+    [switch]$IncludeEmptySideChats,
+    [switch]$IncludeSubagents,
+    [switch]$IncludeGuardianReviews
 )
 
 $ErrorActionPreference = 'Stop'
@@ -200,7 +204,7 @@ function Read-PendingChatImport {
     }
     $chats = Get-CodexChatFiles $Directory
     $entries = $chats[$receipt.Id]
-    if ($chats.Count -ne 1 -or !$entries -or $entries.Count -ne $receipt.Rollouts.PSObject.Properties.Count) {
+    if ($chats.Count -ne 1 -or !$entries -or $entries.Count -ne @($receipt.Rollouts.PSObject.Properties).Count) {
         throw "Pending import rollout list is incomplete: $Directory"
     }
     foreach ($entry in $entries) {
@@ -237,6 +241,10 @@ function Save-PendingChatImport {
         Superseded = @($Change.Superseded)
         Name = $Change.Name
         Digest = $Change.Digest
+        SpawnParentId = $Change.SpawnParentId
+        Category = $Change.Category
+        ParentId = $Change.ParentId
+        Requirements = $Change.Requirements
         Rollouts = $rollouts
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $draft 'IMPORT.json') -Encoding UTF8
     New-Item -ItemType Directory -Path $PendingRoot -Force | Out-Null
@@ -252,6 +260,17 @@ if ($interactive) {
         Write-Output 'Chat merge canceled.'
         return
     }
+}
+$options = @{
+    MainOnly = $MainOnly; IncludeEmptySideChats = $IncludeEmptySideChats
+    IncludeSubagents = $IncludeSubagents; IncludeGuardianReviews = $IncludeGuardianReviews
+}
+if ($interactive -and !($MainOnly -or $IncludeEmptySideChats -or $IncludeSubagents -or $IncludeGuardianReviews)) {
+    $options = Get-MergeSelection
+    if (!$options) { Write-Output 'Chat merge canceled.'; return }
+}
+if ($options.MainOnly -and $options.IncludeEmptySideChats) {
+    throw 'Choose either -MainOnly or -IncludeEmptySideChats.'
 }
 $selected = Get-RestorableBackup -Path $BackupPath
 . "$PSScriptRoot/Integrity.ps1"
@@ -286,24 +305,32 @@ try {
     $script:mergeCodexCli = Resolve-MergeCodexCli $scratch
     $backupChats = Get-CodexChatFiles $source
     $currentChats = Get-CodexChatFiles $codexRoot
-    $pending = @(if (Test-Path -LiteralPath $pendingRoot -PathType Container) {
+    $pending = @{}
+    if (Test-Path -LiteralPath $pendingRoot -PathType Container) {
         foreach ($folder in Get-ChildItem -LiteralPath $pendingRoot -Directory -Force) {
             $change = Read-PendingChatImport $folder.FullName $selected.Folder.FullName
             if ($change) {
-                $backupChats.Remove($change.OriginalId)
-                $change
+                if (!$backupChats.ContainsKey($change.OriginalId)) { throw 'Pending chat missing from this backup.' }
+                $pending.Add($change.OriginalId, $change)
             }
         }
-    })
+    }
     $warningTitles = Get-ChatWarningTitles @($codexRoot, $source)
-    $plan = New-CodexChatMergePlan $codexRoot $currentChats $backupChats $scratch $warningTitles
-    $changes = $pending + $plan.Changes.ToArray()
+    $backupTitles = Get-ChatWarningTitles @($source)
+    $plan = New-CodexChatMergePlan $codexRoot $currentChats $backupChats $scratch $warningTitles $backupTitles $options $pending
+    $changes = $plan.Changes
+    $excluded = $plan.Excluded
+    Write-Output "Excluded by selection: $($excluded.Guardian) Guardian reviews, $($excluded.Subagent) other subagents, $($excluded.Side) side chats and $($excluded.EmptySide) empty side chats."
+    foreach ($group in $changes | Group-Object Category) {
+        Write-Output "  $($group.Name): $($group.Count)"
+    }
     $add = @($changes | Where-Object Action -EQ 'Add').Count
     $promote = @($changes | Where-Object Action -EQ 'Promote').Count
     $separate = @($changes | Where-Object Action -EQ 'Separate').Count
     Write-Output "Missing chats to add: $add. Longer versions to keep: $promote. Diverged versions to keep separately: $separate."
-    if ($pending.Count) {
-        Write-Output "Unfinished imports to retry from this backup: $($pending.Count)."
+    $retries = @($changes | Where-Object PendingDirectory).Count
+    if ($retries) {
+        Write-Output "Unfinished imports to retry from this backup: $retries."
     }
     if ($plan.Skipped) {
         Write-Warning "$($plan.Skipped) chats could not be prepared safely. Their existing and backed-up copies are preserved."
@@ -335,9 +362,10 @@ try {
 
     Assert-MergeAppClosed
     $index = Start-CodexChatIndex $codexRoot
-    $indexed = Get-IndexedCodexChats $index @($changes | ForEach-Object { $_.Id; $_.Superseded } | Select-Object -Unique)
+    $indexed = Get-IndexedCodexChats $index @($changes | ForEach-Object { $_.Id; $_.Superseded } | Select-Object -Unique) $changes
     $currentChats = Get-CodexChatFiles $codexRoot
     $added = @{}
+    $failedIds = @{}
     $failed = $plan.Skipped
     for ($i = 0; $i -lt $changes.Count; $i++) {
         $change = $changes[$i]
@@ -348,6 +376,15 @@ try {
         Assert-MergeAppClosed -IndexerId $index.Process.Id
         Write-Host ("Importing chat version {0} of {1}..." -f ($i + 1), $changes.Count)
         try {
+            if ($change.Requirements.Count) {
+                $live = Get-CodexChatFiles $codexRoot
+                Assert-ChatRequirements $change.Requirements $live $scratch
+                foreach ($parent in $change.Requirements.ChatId | Select-Object -Unique) {
+                    if ($failedIds[$parent]) { throw "Parent $parent failed to import." }
+                    $owner = Invoke-CodexIndexRequest $index 'thread/read' @{ threadId = $parent; includeTurns = $false }
+                    if ($owner.thread.id -ne $parent) { throw "Parent $parent could not be read." }
+                }
+            }
             if (!$change.PendingDirectory) {
                 $change = Save-PendingChatImport $change $selected.Folder.FullName $pendingRoot $scratch
             }
@@ -356,9 +393,17 @@ try {
             if ($read.thread.id -ne $id) {
                 throw 'Codex returned a different chat ID.'
             }
+            if ($change.ParentId -and $read.thread.attachedToThreadId -ne $change.ParentId) {
+                throw 'The imported chat is attached to the wrong parent.'
+            }
             if ($indexed[$id] -eq $true) {
                 if (!$change.Archived) {
                     throw 'The pending import is now archived. Its archive state was preserved.'
+                }
+            } elseif ($change.Category -in 'Subagent','Guardian' -and $change.Action -eq 'Add' -and !$change.Digest) {
+                # thread/read indexes these rollouts. Some subagents cannot be resumed directly.
+                if ($change.Archived) {
+                    $null = Invoke-CodexIndexRequest $index 'thread/archive' @{ threadId = $id }
                 }
             } else {
                 $null = Invoke-CodexIndexRequest $index 'thread/resume' @{ threadId = $id; excludeTurns = $true }
@@ -393,11 +438,12 @@ try {
             $added[$id] = $change
         } catch {
             Write-Warning "Chat version $(Format-ChatWarningLabel $warningTitles $id $change.OriginalId) could not finish importing. $($_.Exception.Message)"
+            $failedIds[$id] = $true
             $failed++
         }
     }
     if ($added.Count) {
-        $verified = Get-IndexedCodexChats $index @($added.Keys)
+        $verified = Get-IndexedCodexChats $index @($added.Keys) @($added.Values)
         foreach ($id in @($added.Keys)) {
             $change = $added[$id]
             try {

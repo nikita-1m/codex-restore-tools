@@ -52,7 +52,19 @@ For example, to transfer conversations from a VM to your host machine:
 1. Place the tool in a shared folder accessible from both machines.
 2. Create a backup on the VM using **B**.
 3. Open the launcher on the host machine and select **C**.
-4. Choose the VM backup, review the proposed changes and confirm the merge.
+4. Choose the VM backup. Press **Enter** for main chats and side conversations with turns, or select the options below.
+5. Review the proposed changes and any warnings. Press **Y** to apply or **Enter** to cancel.
+
+| Option | Effect | PowerShell switch |
+|---|---|---|
+| **M** | Omit all side conversations | `-MainOnly` |
+| **E** | Include empty side conversations | `-IncludeEmptySideChats` |
+| **S** | Include other automated subagents | `-IncludeSubagents` |
+| **G** | Include Guardian reviews | `-IncludeGuardianReviews` |
+
+Combine letters as needed, for example **ESG** to include every category. **M** and **E** are mutually exclusive. **Q** cancels. Excluded chats stay in the backup.
+
+Side conversations keep their original IDs and parent links. The merger checks the exact history inherited at each fork. Changes after the fork are allowed. If an ancestor is missing, its inherited history differs, or the local side conversation lacks turns from the backup, the merger warns and leaves both copies in place. The version rules below apply to main chats.
 
 The same process works in reverse.
 

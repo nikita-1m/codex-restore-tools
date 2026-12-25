@@ -59,6 +59,7 @@ function Start-CodexChatIndex {
     }
     try {
         $null = Invoke-CodexIndexRequest $index 'initialize' @{
+            capabilities = @{ experimentalApi = $true }
             clientInfo = @{ name = 'codex_backup_merge'; version = '1.0' }
         }
         $index.Process.StandardInput.WriteLine('{"method":"initialized"}')
@@ -88,7 +89,11 @@ function Invoke-CodexIndexRequest {
 
     $Index.RequestId++
     $message = @{ id = $Index.RequestId; method = $Method; params = $Parameters }
-    $Index.Process.StandardInput.WriteLine(($message | ConvertTo-Json -Compress -Depth 8))
+    # Windows PowerShell can encode stdin using a legacy console code page.
+    # JSON escapes preserve Unicode titles (including surrogate pairs) over that pipe.
+    $json = $message | ConvertTo-Json -Compress -Depth 8
+    $json = [regex]::Replace($json, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+    $Index.Process.StandardInput.WriteLine($json)
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         $line = $Index.Process.StandardOutput.ReadLineAsync()
@@ -110,7 +115,7 @@ function Invoke-CodexIndexRequest {
 }
 
 function Get-IndexedCodexChats {
-    param($Index, [string[]]$ChatIds)
+    param($Index, [string[]]$ChatIds, $Changes = @())
 
     $sourceKinds = @('cli', 'vscode', 'exec', 'appServer', 'subAgent', 'subAgentReview',
         'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown')
@@ -131,6 +136,36 @@ function Get-IndexedCodexChats {
                     throw 'This Codex build did not honor the chat ID filter. Update the desktop app and retry.'
                 }
                 $indexed[$chat.id] = $archived
+            }
+        }
+    }
+    # Attached side chats and spawned agents have different parent filters.
+    foreach ($field in 'ParentId', 'SpawnParentId') {
+        $groups = $Changes | Where-Object -Property $field | Group-Object -Property $field
+        foreach ($group in $groups) {
+            foreach ($archived in $false, $true) {
+                $params = @{ useStateDbOnly = $true; archived = $archived; modelProviders = @(); limit = 100 }
+                if ($field -eq 'ParentId') {
+                    $params.attachedToThreadId = $group.Name
+                } else {
+                    $params.parentThreadId = $group.Name
+                    $params.sourceKinds = $sourceKinds
+                }
+                $seen = @{}
+                do {
+                    $result = Invoke-CodexIndexRequest $Index 'thread/list' $params
+                    foreach ($chat in $result.data) {
+                        if ($field -eq 'ParentId' -and $chat.attachedToThreadId -ne $group.Name) {
+                            throw 'Codex returned an unrelated side chat.'
+                        }
+                        if ($chat.id -in $group.Group.Id) { $indexed[$chat.id] = $archived }
+                    }
+                    $params.cursor = $result.nextCursor
+                    if ($params.cursor) {
+                        if ($seen[$params.cursor]) { throw 'Codex repeated a thread list cursor.' }
+                        $seen[$params.cursor] = $true
+                    }
+                } while ($params.cursor)
             }
         }
     }

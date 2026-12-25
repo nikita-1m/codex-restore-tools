@@ -228,18 +228,19 @@ function Get-ChatVersion {
             $Context.Hydrated[$ancestorId] = $true
         }
     }
-    $null = Invoke-CodexIndexRequest $Context.Index 'thread/resume' @{ threadId = $Id; excludeTurns = $true }
+    $resumed = Invoke-CodexIndexRequest $Context.Index 'thread/resume' @{ threadId = $Id; excludeTurns = $true }
     try {
         $turns = @(Get-CodexVersionTurns $Context.Index $Id)
     } finally {
         $null = Invoke-CodexIndexRequest $Context.Index 'thread/unsubscribe' @{ threadId = $Id }
     }
-    if (!$turns.Count) {
+    if (!$turns.Count -and !$resumed.thread.attachedToThreadId) {
         throw 'Codex returned no turns for this copy. The overlap cannot be verified.'
     }
     $Context.Hydrated[$Id] = $true
     $version = [pscustomobject]@{
         Turns = $turns
+        ParentId = $resumed.thread.attachedToThreadId
         Tip = $tip
         Name = $read.thread.name
         Preview = $read.thread.preview
@@ -304,8 +305,104 @@ function Format-ChatWarningLabel {
     return '"{0}" ({1})' -f $title, $Id
 }
 
+function Get-MergeSelection {
+    while ($true) {
+        Write-Host 'Enter for main chats and populated side chats. Optional letters can be combined:'
+        Write-Host '  M  Main chats only (omit side chats)     E  Include empty side chats'
+        Write-Host '  S  Include other subagents               G  Include Guardian reviews'
+        $letters = (Read-Host 'Options [Enter for defaults, Q to cancel]') -replace '[,\s]', ''
+        if ($letters -eq 'Q') { return }
+        if ($letters -match '^[MESG]*$' -and $letters -notmatch 'M.*E|E.*M') {
+            return @{
+                MainOnly = $letters -match 'M'
+                IncludeEmptySideChats = $letters -match 'E'
+                IncludeSubagents = $letters -match 'S'
+                IncludeGuardianReviews = $letters -match 'G'
+            }
+        }
+        Write-Host 'Choose M or E, or leave both out. Only M, E, S and G are valid options.'
+    }
+}
+
+function Get-MergeCategory {
+    param($Header)
+
+    if ($Header.thread_source -eq 'guardian_review' -or $Header.source.subagent.other -eq 'guardian') {
+        return 'Guardian'
+    }
+    if ($Header.thread_source -eq 'subagent' -or $Header.source.subagent) { return 'Subagent' }
+    if ($Header.attached_thread -or $Header.attached_thread_parent_id) { return 'Side' }
+    return 'Main'
+}
+
+function Get-InheritedDigest {
+    param($Entry, [long]$Length)
+
+    # The indexer may still be appending settings after the inherited boundary.
+    $path = ConvertTo-WindowsFilePath $Entry.File.FullName
+    $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try {
+        if ($Length -le 0 -or $stream.Length -lt $Length) { throw 'Invalid inherited history boundary.' }
+        $buffer = New-Object byte[] 65536
+        while ($Length -gt 0) {
+            $read = $stream.Read($buffer, 0, [Math]::Min($Length, [long]$buffer.Length))
+            if (!$read) { throw 'Parent history ended unexpectedly.' }
+            $null = $hash.TransformBlock($buffer, 0, $read, $buffer, 0)
+            $Length -= $read
+        }
+        if ($buffer[$read - 1] -ne 10) { throw 'Inherited history splits a record.' }
+        $null = $hash.TransformFinalBlock($buffer, 0, 0)
+        return [BitConverter]::ToString($hash.Hash)
+    } finally {
+        $hash.Dispose()
+        $stream.Dispose()
+    }
+}
+
+function Get-ChatRequirements {
+    param($Context, $Entries)
+
+    # A history base may point to a later segment of a parent, or to its own earlier segment.
+    $seen = @{}
+    foreach ($entry in $Entries) {
+        $chain = @(Get-ChatVersionLineage $Context $entry)
+        for ($i = 1; $i -lt $chain.Count; $i++) {
+            $ancestor = $chain[$i]
+            $base = $chain[$i - 1].Header.history_base
+            $length = [long]$base.end_byte_offset
+            $key = "$($ancestor.RolloutId)/$length"
+            if ($seen[$key]) { continue }
+            $seen[$key] = $true
+            $digest = Get-InheritedDigest $ancestor $length
+            if ($ancestor.ChatId -ne $entry.ChatId) {
+                [pscustomobject]@{
+                    ChatId = $ancestor.ChatId
+                    RolloutId = $ancestor.RolloutId
+                    Length = $length
+                    Digest = $digest
+                }
+            }
+        }
+    }
+}
+
+function Assert-ChatRequirements {
+    param($Requirements, $Chats, [string]$Scratch)
+
+    foreach ($requirement in $Requirements) {
+        $matchesForId = @($Chats[$requirement.ChatId] | Where-Object RolloutId -EQ $requirement.RolloutId)
+        if ($matchesForId.Count -ne 1) { throw "Missing or ambiguous parent rollout $($requirement.RolloutId)." }
+        $entry = $matchesForId[0]
+        if ($entry.File.Extension -eq '.zst') { Expand-ChatRollout $entry $Scratch }
+        if ((Get-InheritedDigest $entry $requirement.Length) -ne $requirement.Digest) {
+            throw "Parent $($requirement.ChatId) differs within the inherited history."
+        }
+    }
+}
+
 function New-CodexChatMergePlan {
-    param([string]$Root, $CurrentChats, $BackupChats, [string]$Scratch, $WarningTitles)
+    param([string]$Root, $CurrentChats, $BackupChats, [string]$Scratch, $WarningTitles, $BackupTitles, $Options, $Pending)
 
     Assert-MergeAppClosed
     $current = New-ChatVersionContext (Join-Path $Scratch 'current') $CurrentChats
@@ -314,42 +411,85 @@ function New-CodexChatMergePlan {
     $prepared = Join-Path $Scratch 'versions'
     New-Item -ItemType Directory -Path $prepared | Out-Null
     $plan = New-Object 'System.Collections.Generic.List[object]'
+    $excluded = @{ Guardian = 0; Subagent = 0; Side = 0; EmptySide = 0 }
     $skipped = 0
     try {
+        $reviewed = 0
         foreach ($id in $BackupChats.Keys | Sort-Object) {
+            $reviewed++
+            if ($BackupChats.Count -gt 10 -and ($reviewed % 10 -eq 1 -or $reviewed -eq $BackupChats.Count)) {
+                Write-Host "Reviewing chat $reviewed of $($BackupChats.Count)..."
+            }
             try {
                 $backupEntries = $BackupChats[$id]
+                $first = $backupEntries | Where-Object RolloutId -EQ $id | Select-Object -First 1
+                if (!$first) { $first = $backupEntries[0] }
+                if ($first.File.Extension -eq '.zst') { Expand-ChatRollout $first $backup.Root }
+                $header = Get-ChatVersionHeader $first
+                $category = Get-MergeCategory $header
+                if (($category -eq 'Guardian' -and !$Options.IncludeGuardianReviews) -or
+                    ($category -eq 'Subagent' -and !$Options.IncludeSubagents) -or
+                    ($category -eq 'Side' -and $Options.MainOnly)) {
+                    $excluded[$category]++
+                    continue
+                }
                 $archive = @($backupEntries | Select-Object -ExpandProperty Archived -Unique)
                 if ($archive.Count -ne 1) {
                     throw 'The backup has both active and archived rollouts for this chat.'
                 }
-                if ($CurrentChats.ContainsKey($id) -and (Test-SameRolloutFiles $CurrentChats[$id] $backupEntries)) {
-                    if (!($backupEntries | Where-Object { $_.File.Extension -eq '.jsonl' })) {
-                        continue
+                $requirements = @(Get-ChatRequirements $backup $backupEntries)
+                $parentId = $null
+                $incoming = $null
+                if ($category -eq 'Side') {
+                    $parentId = if ($header.attached_thread_parent_id) { $header.attached_thread_parent_id } else { $header.forked_from_id }
+                    if (!$parentId -or $parentId -notin $requirements.ChatId) {
+                        throw 'The attached parent is missing from the inherited history.'
                     }
-                    $currentDependencies = @(Get-ChatDependencyEntries $current $CurrentChats[$id])
-                    $backupDependencies = @(Get-ChatDependencyEntries $backup $backupEntries)
-                    if (Test-SameRolloutFiles $currentDependencies $backupDependencies) {
-                        continue
+                    $incoming = Get-ChatVersion $backup $id
+                    if ($incoming.ParentId -ne $parentId) { throw 'Codex could not confirm the attached parent.' }
+                    if (!$incoming.Turns.Count) {
+                        $category = 'EmptySide'
+                        if (!$Options.IncludeEmptySideChats) {
+                            $excluded.EmptySide++
+                            continue
+                        }
                     }
                 }
-                if (!$CurrentChats.ContainsKey($id)) {
-                    $entries = $backupEntries
-                    $digest = $null
-                    if (Get-ChatDependencyEntries $backup $backupEntries | Where-Object ChatId -NE $id) {
-                        # Bring the backup's inherited turns along with a missing side chat.
-                        Write-Host 'Preparing a missing chat with inherited turns...'
-                        $incoming = Get-ChatVersion $backup $id
-                        $digest = $incoming.Digest
-                        $entries = @(New-VerifiedChatVersion $backup $incoming $id $prepared $check)
+                if ($Pending.ContainsKey($id)) {
+                    $retry = $Pending[$id]
+                    if ($retry.ParentId -ne $parentId) { throw 'Pending import has a different parent.' }
+                    if ($requirements.Count -and !(Test-SameRolloutFiles $retry.Entries $backupEntries)) {
+                        throw 'Pending inherited history differs from this backup.'
                     }
+                    $retry | Add-Member -NotePropertyName Category -NotePropertyValue $category -Force
+                    $retry | Add-Member -NotePropertyName Requirements -NotePropertyValue $requirements -Force
+                    if ($category -eq 'Subagent') {
+                        $retry | Add-Member -NotePropertyName SpawnParentId -NotePropertyValue $header.source.subagent.thread_spawn.parent_thread_id -Force
+                    }
+                    $plan.Add($retry)
+                    continue
+                }
+                if (!$CurrentChats.ContainsKey($id)) {
+                    if ($requirements.Count -and !$incoming) { $incoming = Get-ChatVersion $backup $id }
                     $plan.Add([pscustomobject]@{
-                        Id = $id; OriginalId = $id; Action = 'Add'; Entries = $entries
-                        Archived = $archive[0]; Superseded = @(); Name = $null; Digest = $digest
+                        Id = $id; OriginalId = $id; Action = 'Add'; Entries = $backupEntries
+                        Archived = $archive[0]; Superseded = @(); Name = $BackupTitles[$id]; Digest = $incoming.Digest
+                        SpawnParentId = $header.source.subagent.thread_spawn.parent_thread_id
+                        ParentId = $parentId; Requirements = $requirements; Category = $category
                     })
                     continue
                 }
-
+                $currentEntries = $CurrentChats[$id]
+                if ($requirements.Count) { Assert-ChatRequirements $requirements $CurrentChats $Scratch }
+                if (Test-SameRolloutFiles $currentEntries $backupEntries) { continue }
+                if ($parentId) {
+                    $existing = Get-ChatVersion $current $id
+                    if ($existing.ParentId -ne $parentId -or
+                        (Get-ChatVersionRelationship $existing.Turns $incoming.Turns) -ne 'CurrentContainsBackup') {
+                        throw 'The local side chat differs. Both histories were kept in place.'
+                    }
+                    continue
+                }
                 Write-Host 'Comparing an overlapping chat...'
                 $incoming = Get-ChatVersion $backup $id
                 $versionId = Get-VersionGuid "$id/history/$($incoming.Digest)"
@@ -386,6 +526,7 @@ function New-CodexChatMergePlan {
                 }
                 $plan.Add([pscustomobject]@{
                     Id = $versionId; OriginalId = $id; Action = $action; Entries = $entries
+                    Category = $category
                     Archived = $archived; Superseded = $superseded; Name = $name; Digest = $incoming.Digest
                 })
             } catch {
@@ -400,7 +541,19 @@ function New-CodexChatMergePlan {
             }
         }
     }
-    return [pscustomobject]@{ Changes = $plan; Skipped = $skipped }
+    # Compare only the bytes inherited by each child. Later parent turns may differ.
+    $available = $CurrentChats.Clone()
+    $ordered = @(foreach ($change in $plan | Sort-Object { $_.Requirements.Count }) {
+        try {
+            Assert-ChatRequirements $change.Requirements $available $Scratch
+            $available[$change.Id] = $change.Entries
+            $change
+        } catch {
+            Write-Warning "Skipped chat $(Format-ChatWarningLabel $WarningTitles $change.Id). $($_.Exception.Message)"
+            $skipped++
+        }
+    })
+    return [pscustomobject]@{ Changes = $ordered; Skipped = $skipped; Excluded = $excluded }
 }
 
 function New-VerifiedChatVersion {
