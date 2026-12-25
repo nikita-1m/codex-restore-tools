@@ -283,6 +283,7 @@ try {
         $source = Join-Path $contents $selected.HomeFolder
     }
     New-Item -ItemType Directory -Path $scratch | Out-Null
+    $script:mergeCodexCli = Resolve-MergeCodexCli $scratch
     $backupChats = Get-CodexChatFiles $source
     $currentChats = Get-CodexChatFiles $codexRoot
     $pending = @(if (Test-Path -LiteralPath $pendingRoot -PathType Container) {
@@ -314,6 +315,11 @@ try {
         Write-Output 'No chat versions to merge.'
         return
     }
+    # Confirm the CLI can actually initialize before asking to modify any chats.
+    $probeRoot = Join-Path $scratch 'preflight'
+    New-Item -ItemType Directory -Path $probeRoot | Out-Null
+    $probe = Start-CodexChatIndex $probeRoot -Isolated
+    Stop-CodexChatIndex $probe
     if ($promote) {
         Write-Output 'Longer verified versions get new chat IDs. Shorter active versions move to Archived.'
     }

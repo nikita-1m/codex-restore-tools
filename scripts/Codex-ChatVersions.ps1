@@ -89,6 +89,27 @@ function Assert-RolloutBody {
     }
 }
 
+function Expand-ChatRollout {
+    param($Entry, [string]$Root)
+
+    $node = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe'
+    if (!(Test-Path -LiteralPath $node -PathType Leaf)) {
+        $node = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+    }
+    if (!$node) { throw 'Reading compressed chats requires Node.js with Zstandard support (Node 24 or newer).' }
+
+    $directory = Join-Path $Root ('expand-' + [guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($directory)
+    $output = Join-Path $directory $Entry.File.BaseName
+    $result = & $node "$PSScriptRoot\Expand-Rollout.cjs" $Entry.File.FullName $output
+    if ($LASTEXITCODE -ne 0) { throw "Could not decompress $($Entry.File.Name). $result" }
+
+    # The merge plan, staged index and retry receipts all need the same JSONL bytes.
+    $Entry.File = [IO.FileInfo]::new($output)
+    $Entry.PSObject.Properties.Remove('Digest')
+}
+
+
 function Get-ChatVersionHeader {
     param($Entry)
 
@@ -121,6 +142,9 @@ function Get-ChatVersionLineage {
             throw 'The rollout lineage contains a cycle.'
         }
         $seen[$current.RolloutId] = $true
+        if ($current.File.Extension -eq '.zst') {
+            Expand-ChatRollout $current $Context.Root
+        }
         $current
         $meta = Get-ChatVersionHeader $current
         if (!$meta.history_base) {

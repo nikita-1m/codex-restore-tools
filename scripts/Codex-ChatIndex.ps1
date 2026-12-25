@@ -1,20 +1,42 @@
-﻿function Start-CodexChatIndex {
-    param([string]$CodexRoot, [switch]$Isolated)
+﻿function Resolve-MergeCodexCli {
+    param([string]$Scratch)
 
     $cli = Get-Command codex.exe -CommandType Application -ErrorAction SilentlyContinue
-    if (!$cli) {
-        $bin = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin'
-        $cli = if (Test-Path -LiteralPath $bin -PathType Container) {
-            Get-ChildItem -LiteralPath $bin -File -Filter 'codex.exe' -Recurse |
-                Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        }
-        if (!$cli) {
-            throw 'Codex executable was not found. Launch the updated desktop app once, then exit it and retry.'
-        }
+    if ($cli) { return $cli.Source }
+
+    $bin = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin'
+    if (Test-Path -LiteralPath $bin -PathType Container) {
+        $cli = Get-ChildItem -LiteralPath $bin -File -Filter 'codex.exe' -Recurse |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($cli) { return $cli.FullName }
     }
 
+    # WindowsApps can allow reading the packaged CLI but deny launching it in place.
+    if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
+        $package = Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue |
+            Sort-Object Version -Descending | Select-Object -First 1
+        if ($package.InstallLocation) {
+            $source = Join-Path $package.InstallLocation 'app\resources\codex.exe'
+            if (Test-Path -LiteralPath $source -PathType Leaf) {
+                $copy = Join-Path $Scratch 'codex.exe'
+                [IO.File]::Copy($source, $copy)
+                if ((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $source).Hash) {
+                    throw 'Could not verify the temporary Codex CLI copy.'
+                }
+                Write-Host 'Using the CLI bundled with the installed Codex desktop app.'
+                return $copy
+            }
+        }
+    }
+    throw 'Codex CLI unavailable for this Windows account. Install the Codex CLI or add its folder to PATH, then retry C.'
+}
+
+
+function Start-CodexChatIndex {
+    param([string]$CodexRoot, [switch]$Isolated)
+
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
-    $startInfo.FileName = if ($cli -is [IO.FileInfo]) { $cli.FullName } else { $cli.Source }
+    $startInfo.FileName = $script:mergeCodexCli
     $startInfo.Arguments = 'app-server --listen stdio:// -c analytics.enabled=false'
     $startInfo.WorkingDirectory = $CodexRoot
     $startInfo.EnvironmentVariables['CODEX_HOME'] = $CodexRoot
