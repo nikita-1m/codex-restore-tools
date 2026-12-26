@@ -13,7 +13,7 @@ Write-Host @"
 B   Create and verify backup
 R   Preview and restore latest verified backup
 M   Choose a backup to preview and restore
-C   Merge chat versions
+C   Merge chat versions and repair new chat projects (optional)
 P   Preview and repair project assignments and working folders after merge
 V   Verify a backup
 O   Open backups folder

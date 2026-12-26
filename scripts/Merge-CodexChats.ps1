@@ -6,7 +6,8 @@ param(
     [switch]$MainOnly,
     [switch]$IncludeEmptySideChats,
     [switch]$IncludeSubagents,
-    [switch]$IncludeGuardianReviews
+    [switch]$IncludeGuardianReviews,
+    [switch]$SkipProjectRepair
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,8 @@ if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
 . (Join-Path $PSScriptRoot 'Codex-ChatVersions.ps1')
 
 . "$PSScriptRoot/Operation-Cleanup.ps1"
+
+. "$PSScriptRoot/Project-Repair.ps1"
 
 function Get-CodexChatFiles {
     param([string]$Root)
@@ -387,6 +390,36 @@ try {
         Write-MergeStatus 'No chat versions to merge.'
         return
     }
+    $repairs = @()
+    $incoming = @(foreach ($item in $changes) {
+        if (!$item.Archived -and $item.Category -in 'Main','Side','EmptySide') {
+            @{ id = $item.Id; original = $item.OriginalId }
+        }
+    })
+    if ($SkipProjectRepair -or $options.SkipProjectRepair) {
+        Write-MergeStatus 'Project repair disabled. Use P later to repair existing chats.'
+    } elseif ($incoming.Count) {
+        try {
+            if (!(Test-Path -LiteralPath (Join-Path $selected.Folder.FullName 'VERIFIED.txt')) -or !(Test-Path -LiteralPath (Join-Path $selected.Folder.FullName 'SHA256.txt'))) {
+                throw 'Project repair requires a verified backup with checksums.'
+            }
+            $projects = @(Get-ProjectPlan $source $codexRoot $scratch $incoming preview)
+            foreach ($row in $projects | Where-Object status -EQ Skip) {
+                Write-MergeWarning "Project repair skipped for $($row.title) ($($row.id)). $($row.reason)"
+            }
+            if ($projects.Count -lt $incoming.Count) {
+                Write-MergeWarning "Project metadata unavailable for $($incoming.Count - $projects.Count) incoming chats."
+            }
+            $repairs = @($projects | Where-Object status -EQ Repair | Sort-Object { [bool]$_.parent },name,title)
+            Write-MergeStatus "Proposed project repairs for new chats: $($repairs.Count)."
+            Show-ProjectChanges $repairs
+            foreach ($row in $repairs) { Write-MergeLog "Proposed $($row.id): $($row.old) -> $($row.root), project $($row.name)" }
+            if ($repairs.Count) { Write-MergeStatus 'Confirmation includes these repairs. Only proceed for trusted projects. Choose X in the options to skip repairs.' }
+        } catch {
+            $repairs = @()
+            Write-MergeWarning "Project repair unavailable. Continuing with chats only. $($_.Exception.Message)"
+        }
+    }
     # Confirm the CLI can actually initialize before asking to modify any chats.
     $probeRoot = Join-Path $scratch 'preflight'
     New-Item -ItemType Directory -Path $probeRoot | Out-Null
@@ -514,6 +547,42 @@ try {
                 $added.Remove($id)
                 $failed++
             }
+        }
+    }
+    if ($repairs.Count) {
+        # Close the writer before copying the catalog. Keep the original merge lock
+        # until verification finishes. Never expand the scope beyond the confirmed rows.
+        try {
+            Stop-CodexChatIndex $index
+            $index = $null
+            $verifiedImports = @($incoming | Where-Object { $added.ContainsKey($_.id) })
+            $fresh = @{}
+            if ($verifiedImports.Count) {
+                foreach ($row in Get-ProjectPlan $source $codexRoot $scratch $verifiedImports verify) { $fresh[$row.id] = $row }
+            }
+            $approved = @{}
+            $ready = @(foreach ($row in $repairs) {
+                $now = $fresh[$row.id]
+                if (!$now -or $now.status -ne 'Repair' -or $now.project -ne $row.project -or
+                    $now.name -cne $row.name -or $now.parent -ne $row.parent -or
+                    $now.currentProject -ne $row.currentProject -or $now.create -ne $row.create -or
+                    $now.assign -ne $row.assign -or $now.move -ne $row.move -or
+                    !(Test-SameDirectory $now.old $row.old) -or !(Test-SameDirectory $now.root $row.root) -or
+                    ($now.parent -and $fresh[$now.parent].status -eq 'Repair' -and !$approved[$now.parent])) {
+                    Write-MergeWarning "Repair skipped for $($row.id). Import unverified or mapping changed. Review with P."
+                    continue
+                }
+                $approved[$row.id] = $true
+                $now
+            })
+            if ($ready.Count) {
+                Assert-MergeAppClosed
+                Invoke-ProjectRepairs $codexRoot $ready
+                foreach ($row in $ready) { Write-MergeLog "Verified project repair for $($row.id)." }
+            }
+            Write-MergeStatus "Project repairs verified: $($ready.Count) of $($repairs.Count) proposed."
+        } catch {
+            Write-MergeWarning "Project repair stopped. Verified chat imports are preserved. Some project changes may remain. Review with P. $($_.Exception.Message)"
         }
     }
     if ($failed) {

@@ -3,7 +3,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
-const [source, target, work, documents] = process.argv.slice(2)
+const [source, target, work, documents, phase] = process.argv.slice(2)
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const clean = s => path.win32.normalize(s.replace(/^\\\\\?\\/, '')).replace(/\\$/, '')
 const eq = (a,b) => Boolean(a && b && clean(a).toLowerCase() === clean(b).toLowerCase())
@@ -22,10 +22,16 @@ function snapshot(root, label, name) {
   return db
 }
 function catalog(root, label) {
+  if (label === 'target-' && phase === 'preview' && !fs.existsSync(path.join(root,'state_5.sqlite'))) {
+    if (fs.existsSync(path.join(root,'.codex-global-state.sqlite'))) throw Error('Incomplete target catalog')
+    return {projects:[], chats:new Map()}
+  }
   const state = snapshot(root, label, 'state_5.sqlite')
-  const prefs = snapshot(root, label, '.codex-global-state.sqlite')
+  const prefs = fs.existsSync(path.join(root,'.codex-global-state.sqlite'))
+    ? snapshot(root, label, '.codex-global-state.sqlite') : null
   try {
     function setting(key) {
+      if (!prefs) return {}
       const rows = prefs.prepare('SELECT value FROM settings WHERE key=?').all(key)
       if (rows.length > 1) throw Error('Multiple desktop scopes for '+key)
       return rows.length ? JSON.parse(rows[0].value) : {}
@@ -52,7 +58,7 @@ function catalog(root, label) {
       chats.set(t.id,t)
     }
     return {projects,chats}
-  } finally { state.close(); prefs.close() }
+  } finally { state.close(); prefs?.close() }
 }
 function safeFolder(folder) {
   if (!folder || !/^[a-z]:\\/i.test(folder)) return false
@@ -63,8 +69,25 @@ function safeFolder(folder) {
 }
 const vm = catalog(source,'source-')
 const host = catalog(target,'target-')
+// Preview the incoming IDs before the merge writes them. The second pass must
+// find the verified IDs in the real index, including any new branch IDs.
+const incoming = new Map()
+if (phase) {
+  const selected = JSON.parse(fs.readFileSync(path.join(work,'incoming.json'),'utf8'))
+  for (const {id,original} of selected) {
+    if (!uuid.test(id) || !uuid.test(original)) throw Error('Invalid incoming ID')
+    const t = vm.chats.get(original)
+    if (!t) continue
+    incoming.set(id, {...t,id})
+    if (phase==='preview' && !host.chats.has(id)) {
+      host.chats.set(id,{id,cwd:t.cwd,parent:t.parent,archived:t.archived,project_id:null})
+    }
+  }
+}
 const rows = []
-for (const t of vm.chats.values()) {
+const candidates = new Map(vm.chats)
+for (const [id,t] of incoming) candidates.set(id,t)
+for (const t of candidates.values()) {
   const cur = host.chats.get(t.id)
   if (!cur) continue
   const row = {id:t.id, title: String(cur.name || t.name || t.id).replace(/[\x00-\x1f\x7f]/g,' '),
@@ -106,9 +129,9 @@ for (const t of vm.chats.values()) {
 }
 for (const row of rows.filter(r=>r.parent && r.status==='Repair')) {
   const parent = rows.find(p=>p.id===row.parent)
-  if (!parent || parent.status==='Skip' || !eq(row.root,parent.root)) {
+  if (!parent || (phase && !incoming.has(parent.id) && parent.status==='Repair') || parent.status==='Skip' || !eq(row.root,parent.root)) {
     row.status='Skip'; row.reason='Parent needs review'
   }
 }
 // Windows PowerShell 5.1 may decode native output with a legacy code page.
-process.stdout.write(JSON.stringify(rows).replace(/[^\x00-\x7f]/g, c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0')))
+process.stdout.write(JSON.stringify(phase ? rows.filter(r=>incoming.has(r.id)) : rows).replace(/[^\x00-\x7f]/g, c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0')))

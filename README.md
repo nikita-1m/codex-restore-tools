@@ -23,7 +23,11 @@ Backup and restore skip temporary merge staging folders. A confirmed merge also 
 
 Each merge writes a timestamped log under `logs` with the selection, planned and verified chat IDs, warnings, errors and cleanup results. Logs may contain local paths and chat titles. Review them before sharing.
 
-## Repairing projects after a merge
+## Project repair during and after a merge
+
+**C** previews project assignments and working directories for incoming chats by default. The same confirmation applies the merge and the listed repairs. Only verified imports are eligible, and the tool checks their mappings again after indexing. Choose **X** at the options prompt or use `-SkipProjectRepair` to import chats only. If project metadata or prerequisites are unavailable, a warning explains why the merge will proceed without repairs.
+
+Use **P** for chats already on this machine, including imports where you skipped repairs or a mapping needs another look. A repair failure leaves verified chat imports in place. Check the log and preview again with **P**.
 
 **C** imports chat history. It leaves the host's credentials, plugins, skills, integration settings and project files in place. Codex may update its own indexes and caches and start configured integrations when resuming chats.
 
@@ -46,7 +50,7 @@ Requires Windows PowerShell 5.1 and Robocopy, both included with modern Windows 
 | **B** | Create and verify a backup |
 | **R** | Restore the latest verified backup |
 | **M** | Manually select a backup to restore |
-| **C** | Merge conversations from a backup |
+| **C** | Merge conversations and repair projects for new chats |
 | **P** | Preview and repair projects for already merged chats |
 | **V** | Verify an existing backup |
 | **O** | Open the backups folder |
@@ -71,7 +75,7 @@ For example, to transfer conversations from a VM to your host machine:
 1. Place the tool in a shared folder accessible from both machines.
 2. Create a backup on the VM using **B**.
 3. Open the launcher on the host machine and select **C**.
-4. Choose the VM backup. Press **Enter** for main chats and side conversations with turns, or select the options below.
+4. Choose the VM backup. Press **Enter** for main chats and side conversations with turns, with project repair enabled, or select the options below.
 5. Review the proposed changes and any warnings. Press **Y** to apply or **Enter** to cancel.
 
 | Option | Effect | PowerShell switch |
@@ -80,6 +84,7 @@ For example, to transfer conversations from a VM to your host machine:
 | **E** | Include empty side conversations | `-IncludeEmptySideChats` |
 | **S** | Include other automated subagents | `-IncludeSubagents` |
 | **G** | Include Guardian reviews | `-IncludeGuardianReviews` |
+| **X** | Skip project and working directory repair | `-SkipProjectRepair` |
 
 Combine letters as needed, for example **ESG** to include every category. **M** and **E** are mutually exclusive. **Q** cancels. Excluded chats stay in the backup.
 
