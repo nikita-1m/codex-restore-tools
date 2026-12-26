@@ -16,8 +16,9 @@ try {
         if ($OriginalSid) { throw 'Windows did not grant administrator access.' }
         # Pass only the script path and originating SID. Never forward arbitrary command text.
         $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -OriginalSid {1}' -f $PSCommandPath, $sid
-        $child = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -ArgumentList $arguments -WorkingDirectory $PSHOME -PassThru -Wait
-        exit $child.ExitCode
+        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -ArgumentList $arguments -WorkingDirectory $PSHOME -ErrorAction Stop
+        # The elevated menu owns its console. Release the original CMD after UAC succeeds.
+        exit 0
     }
     $env:CODEX_BACKUP_LAUNCHER = '1'
     & "$PSScriptRoot\Launcher.ps1"
