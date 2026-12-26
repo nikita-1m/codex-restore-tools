@@ -255,11 +255,51 @@ function Save-PendingChatImport {
     return Read-PendingChatImport $pending $BackupFolder
 }
 
+$script:mergeLog = $null
+function Write-MergeLog {
+    param([string]$Message)
+    if (!$script:mergeLog) { return }
+    try {
+        $line = '[{0:yyyy-MM-dd HH:mm:ss.fff}] {1}' -f (Get-Date), ($Message -replace '[\r\n]+',' ')
+        [IO.File]::AppendAllText($script:mergeLog, $line + [Environment]::NewLine, [Text.Encoding]::UTF8)
+    } catch {
+        Write-Warning "Merge log unavailable at $script:mergeLog. $($_.Exception.Message)"
+        $script:mergeLog = $null
+    }
+}
+
+function Write-MergeStatus {
+    param([string]$Message)
+    Write-MergeLog $Message
+    Write-Output $Message
+}
+
+function Write-MergeWarning {
+    param([string]$Message)
+    Write-MergeLog "WARNING: $Message"
+    Write-Warning $Message
+}
+
+$logRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'logs'
+try {
+    [void][IO.Directory]::CreateDirectory($logRoot)
+    $script:mergeLog = Join-Path $logRoot ("{0:yyyyMMdd-HHmmssfff}-Merge-{1}.log" -f (Get-Date), $PID)
+    Write-MergeLog 'Starting chat merge'
+    if ($script:mergeLog) { Write-Host "Merge log: $script:mergeLog" }
+} catch {
+    Write-Warning "Could not initialize merge logging. $($_.Exception.Message)"
+}
+$cleanupLog = { param($message) Write-MergeLog $message }
+trap {
+    Write-MergeLog "MERGE FAILED at $($_.InvocationInfo.ScriptName) line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)"
+    break
+}
+
 $interactive = !$BackupPath
 if ($interactive) {
     $BackupPath = Select-CodexBackup -Root $BackupRoot
     if (!$BackupPath) {
-        Write-Output 'Chat merge canceled.'
+        Write-MergeStatus 'Chat merge canceled.'
         return
     }
 }
@@ -269,11 +309,12 @@ $options = @{
 }
 if ($interactive -and !($MainOnly -or $IncludeEmptySideChats -or $IncludeSubagents -or $IncludeGuardianReviews)) {
     $options = Get-MergeSelection
-    if (!$options) { Write-Output 'Chat merge canceled.'; return }
+    if (!$options) { Write-MergeStatus 'Chat merge canceled.'; return }
 }
 if ($options.MainOnly -and $options.IncludeEmptySideChats) {
     throw 'Choose either -MainOnly or -IncludeEmptySideChats.'
 }
+Write-MergeLog "Checking $BackupPath. MainOnly=$($options.MainOnly) EmptySide=$($options.IncludeEmptySideChats) Subagents=$($options.IncludeSubagents) Guardian=$($options.IncludeGuardianReviews)"
 $selected = Get-RestorableBackup -Path $BackupPath
 . "$PSScriptRoot/Integrity.ps1"
 Test-BackupInventory $selected.Folder.FullName
@@ -288,8 +329,8 @@ if ($source -eq $codexRoot -or $source.StartsWith($codexRoot.TrimEnd('\') + '\',
     throw 'Select an off-VM backup outside the active Codex home.'
 }
 
-Write-Output "Selected backup: $($selected.Folder.FullName)"
-Write-Output "  $(Get-CodexBackupDate $selected.Folder)"
+Write-MergeStatus "Selected backup: $($selected.Folder.FullName)"
+Write-MergeStatus "  $(Get-CodexBackupDate $selected.Folder)"
 Assert-MergeAppClosed
 $lock = [IO.File]::Open((Join-Path $codexRoot 'chat-merge.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::None)
 $scratch = Join-Path $codexRoot ('.chat-merge-staging-' + [guid]::NewGuid().ToString('N'))
@@ -305,6 +346,7 @@ try {
     }
     New-Item -ItemType Directory -Path $scratch | Out-Null
     $script:mergeCodexCli = Resolve-MergeCodexCli $scratch
+    Write-MergeLog "CLI: $script:mergeCodexCli. Target: $codexRoot"
     $backupChats = Get-CodexChatFiles $source
     $currentChats = Get-CodexChatFiles $codexRoot
     $pending = @{}
@@ -321,27 +363,28 @@ try {
     $backupTitles = Get-ChatWarningTitles @($source)
     $plan = New-CodexChatMergePlan $codexRoot $currentChats $backupChats $scratch $warningTitles $backupTitles $options $pending
     $changes = $plan.Changes
+    foreach ($candidate in $changes) { Write-MergeLog "Planned $($candidate.Action) $($candidate.Category) $($candidate.OriginalId) -> $($candidate.Id)" }
     $excluded = $plan.Excluded
-    Write-Output "Excluded by selection: $($excluded.Guardian) Guardian reviews, $($excluded.Subagent) other subagents, $($excluded.Side) side chats and $($excluded.EmptySide) empty side chats."
+    Write-MergeStatus "Excluded by selection: $($excluded.Guardian) Guardian reviews, $($excluded.Subagent) other subagents, $($excluded.Side) side chats and $($excluded.EmptySide) empty side chats."
     foreach ($group in $changes | Group-Object Category) {
-        Write-Output "  $($group.Name): $($group.Count)"
+        Write-MergeStatus "  $($group.Name): $($group.Count)"
     }
     $add = @($changes | Where-Object Action -EQ 'Add').Count
     $promote = @($changes | Where-Object Action -EQ 'Promote').Count
     $separate = @($changes | Where-Object Action -EQ 'Separate').Count
-    Write-Output "Missing chats to add: $add. Longer versions to keep: $promote. Diverged versions to keep separately: $separate."
+    Write-MergeStatus "Missing chats to add: $add. Longer versions to keep: $promote. Diverged versions to keep separately: $separate."
     $retries = @($changes | Where-Object PendingDirectory).Count
     if ($retries) {
-        Write-Output "Unfinished imports to retry from this backup: $retries."
+        Write-MergeStatus "Unfinished imports to retry from this backup: $retries."
     }
     if ($plan.Skipped) {
-        Write-Warning "$($plan.Skipped) chats could not be prepared safely. Their existing and backed-up copies are preserved."
+        Write-MergeWarning "$($plan.Skipped) chats could not be prepared safely. Their existing and backed-up copies are preserved."
     }
     if (!$changes.Count) {
         if ($plan.Skipped) {
             throw "Chat merge needs review. $($plan.Skipped) chats could not be prepared. Keep the source backup."
         }
-        Write-Output 'No chat versions to merge.'
+        Write-MergeStatus 'No chat versions to merge.'
         return
     }
     # Confirm the CLI can actually initialize before asking to modify any chats.
@@ -350,15 +393,15 @@ try {
     $probe = Start-CodexChatIndex $probeRoot -Isolated
     Stop-CodexChatIndex $probe
     if ($promote) {
-        Write-Output 'Longer verified versions get new chat IDs. Shorter active versions move to Archived.'
+        Write-MergeStatus 'Longer verified versions get new chat IDs. Shorter active versions move to Archived.'
     }
     if ($interactive) {
         if ((Read-Host 'Apply chat merge? [y/N]') -ne 'Y') {
-            Write-Output 'Chat merge canceled.'
+            Write-MergeStatus 'Chat merge canceled.'
             return
         }
     } elseif (!$Apply) {
-        Write-Output 'Preview only. Rerun with -Apply to merge this backup.'
+        Write-MergeStatus 'Preview only. Rerun with -Apply to merge this backup.'
         return
     }
 
@@ -366,7 +409,7 @@ try {
     # Only clean old plugin caches after confirmation and under the exclusive merge lock.
     foreach ($old in Get-MergeStagingDirectory $codexRoot) {
         if ($old.FullName -ne $scratch) {
-            Remove-OperationDirectory $old.FullName $codexRoot Merge -CacheOnly
+            Remove-OperationDirectory $old.FullName $codexRoot Merge -CacheOnly -Log $cleanupLog
         }
     }
     $index = Start-CodexChatIndex $codexRoot
@@ -379,9 +422,11 @@ try {
         $change = $changes[$i]
         $id = $change.Id
         if (!$change.PendingDirectory -and ($indexed.ContainsKey($id) -or $currentChats.ContainsKey($id))) {
+            Write-MergeLog "Already present: $id"
             continue
         }
         Assert-MergeAppClosed -IndexerId $index.Process.Id
+        Write-MergeLog "Importing $id"
         Write-Host ("Importing chat version {0} of {1}..." -f ($i + 1), $changes.Count)
         try {
             if ($change.Requirements.Count) {
@@ -440,12 +485,12 @@ try {
                     $null = Invoke-CodexIndexRequest $index 'thread/archive' @{ threadId = $oldId }
                 } else {
                     $null = Invoke-CodexIndexRequest $index 'thread/unsubscribe' @{ threadId = $oldId }
-                    Write-Warning "Kept chat $(Format-ChatWarningLabel $warningTitles $oldId) active because its history no longer matches the preview."
+                    Write-MergeWarning "Kept chat $(Format-ChatWarningLabel $warningTitles $oldId) active because its history no longer matches the preview."
                 }
             }
             $added[$id] = $change
         } catch {
-            Write-Warning "Chat version $(Format-ChatWarningLabel $warningTitles $id $change.OriginalId) could not finish importing. $($_.Exception.Message)"
+            Write-MergeWarning "Chat version $(Format-ChatWarningLabel $warningTitles $id $change.OriginalId) could not finish importing. $($_.Exception.Message)"
             $failedIds[$id] = $true
             $failed++
         }
@@ -463,8 +508,9 @@ try {
                 }
                 $finished = Join-Path $scratch "complete-$id"
                 [IO.Directory]::Move((ConvertTo-WindowsFilePath $change.PendingDirectory), (ConvertTo-WindowsFilePath $finished))
+                Write-MergeLog "Verified $id. Archived=$($change.Archived) Parent=$($change.ParentId)"
             } catch {
-                Write-Warning "Chat version $(Format-ChatWarningLabel $warningTitles $id $change.OriginalId) could not finish importing. $($_.Exception.Message)"
+                Write-MergeWarning "Chat version $(Format-ChatWarningLabel $warningTitles $id $change.OriginalId) could not finish importing. $($_.Exception.Message)"
                 $added.Remove($id)
                 $failed++
             }
@@ -473,20 +519,20 @@ try {
     if ($failed) {
         throw "Chat merge needs review. Verified $($added.Count) imported versions. $failed operations did not complete. Keep the source backup."
     }
-    Write-Output "CHAT MERGE COMPLETE. Imported and verified $($added.Count) chat versions."
+    Write-MergeStatus "CHAT MERGE COMPLETE. Imported and verified $($added.Count) chat versions."
 } finally {
     try {
         if ($index) {
-            Stop-CodexChatIndex $index
+            try { Stop-CodexChatIndex $index } catch { Write-MergeWarning "Indexer cleanup failed. $($_.Exception.Message)" }
         }
     } finally {
         try {
             if (Test-Path -LiteralPath $scratch -PathType Container) {
-                Remove-OperationDirectory $scratch $codexRoot Merge
+                Remove-OperationDirectory $scratch $codexRoot Merge -Log $cleanupLog
             }
         } finally {
             $lock.Dispose()
-            if ($workspace) { Remove-BackupWorkspace $workspace }
+            if ($workspace) { Remove-BackupWorkspace $workspace -Log $cleanupLog }
         }
     }
 }

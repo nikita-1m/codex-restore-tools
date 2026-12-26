@@ -17,6 +17,12 @@ I wanted a way to preserve my work between rollbacks and transfer conversations 
 - Preview restore and merge operations before applying changes.
 - Resume interrupted chat imports.
 
+## Temporary files and merge logs
+
+Backup and restore skip temporary merge staging folders. A confirmed merge also cleans up abandoned staging folders containing only recognized plugin cache files. Pending imports and pre-restore snapshots are preserved. A cleanup warning after successful verification does not invalidate the result.
+
+Each merge writes a timestamped log under `logs` with the selection, planned and verified chat IDs, warnings, errors and cleanup results. Logs may contain local paths and chat titles. Review them before sharing.
+
 ## Getting started
 
 Download or clone the repository and double-click `Codex Backup and Restore.cmd`.

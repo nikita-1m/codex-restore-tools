@@ -291,7 +291,7 @@ function Get-ChatWarningTitles {
                 }
             }
         } catch {
-            Write-Warning "Could not read chat titles from $path."
+            Write-MergeWarning "Could not read chat titles from $path."
         }
     }
     return $titles
@@ -530,7 +530,7 @@ function New-CodexChatMergePlan {
                     Archived = $archived; Superseded = $superseded; Name = $name; Digest = $incoming.Digest
                 })
             } catch {
-                Write-Warning "Skipped chat $(Format-ChatWarningLabel $WarningTitles $id). $($_.Exception.Message)"
+                Write-MergeWarning "Skipped chat $(Format-ChatWarningLabel $WarningTitles $id). $($_.Exception.Message)"
                 $skipped++
             }
         }
@@ -549,7 +549,7 @@ function New-CodexChatMergePlan {
             $available[$change.Id] = $change.Entries
             $change
         } catch {
-            Write-Warning "Skipped chat $(Format-ChatWarningLabel $WarningTitles $change.Id). $($_.Exception.Message)"
+            Write-MergeWarning "Skipped chat $(Format-ChatWarningLabel $WarningTitles $change.Id). $($_.Exception.Message)"
             $skipped++
         }
     })
