@@ -25,7 +25,7 @@ Each merge writes a timestamped log under `logs` with the selection, planned and
 
 ## Getting started
 
-Download or clone the repository and double-click `Codex Backup and Restore.cmd`.
+Download or clone the repository and double-click `Codex Backup and Restore.cmd`. The menu requests administrator access through Windows UAC automatically. Approve it with the same Windows account. Canceling the prompt or switching accounts stops the launcher. The `/preview` shortcut and direct PowerShell scripts run with your current permissions.
 
 Requires Windows PowerShell 5.1 and Robocopy, both included with modern Windows installations. Chat merging also requires a compatible Codex installation.
 
