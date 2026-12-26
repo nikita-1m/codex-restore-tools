@@ -94,7 +94,7 @@ function Expand-ChatRollout {
 
     $node = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe'
     if (!(Test-Path -LiteralPath $node -PathType Leaf)) {
-        $node = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+        $node = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
     }
     if (!$node) { throw 'Reading compressed chats requires Node.js with Zstandard support (Node 24 or newer).' }
 
