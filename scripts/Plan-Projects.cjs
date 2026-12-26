@@ -1,0 +1,114 @@
+// Inspect disposable database copies only. The desktop and app server use different IDs.
+'use strict'
+const fs = require('node:fs')
+const path = require('node:path')
+const { DatabaseSync } = require('node:sqlite')
+const [source, target, work, documents] = process.argv.slice(2)
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const clean = s => path.win32.normalize(s.replace(/^\\\\\?\\/, '')).replace(/\\$/, '')
+const eq = (a,b) => Boolean(a && b && clean(a).toLowerCase() === clean(b).toLowerCase())
+const leaf = s => /^([A-Z]:\\Users\\[^\\]+\\Documents\\ChatGPT\\)([^\\/:*?"<>|\x00-\x1f]+)$/i.exec(clean(s))?.[2]
+function snapshot(root, label, name) {
+  const from = path.join(root, name)
+  const to = path.join(work, label + name)
+  for (const ext of ['', '-wal']) {
+    if (ext && !fs.existsSync(from + ext)) continue
+    if (!fs.lstatSync(from + ext).isFile()) throw Error('Expected a regular database file')
+    fs.copyFileSync(from + ext, to + ext, fs.constants.COPYFILE_EXCL)
+  }
+  const db = new DatabaseSync(to, {readOnly:true})
+  db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON')
+  if (db.prepare('PRAGMA quick_check').get().quick_check !== 'ok') throw Error('Inconsistent snapshot. Close Codex and retry.')
+  return db
+}
+function catalog(root, label) {
+  const state = snapshot(root, label, 'state_5.sqlite')
+  const prefs = snapshot(root, label, '.codex-global-state.sqlite')
+  try {
+    function setting(key) {
+      const rows = prefs.prepare('SELECT value FROM settings WHERE key=?').all(key)
+      if (rows.length > 1) throw Error('Multiple desktop scopes for '+key)
+      return rows.length ? JSON.parse(rows[0].value) : {}
+    }
+    const local = setting('local-projects')
+    const assignments = setting('thread-project-assignments')
+    const projects = state.prepare('SELECT id,name,metadata FROM projects').all()
+    const roots = state.prepare('SELECT path FROM project_roots WHERE project_id=? ORDER BY position')
+    for (const p of projects) {
+      p.legacy = JSON.parse(p.metadata || '{}')['codex.localProjectId']
+      p.roots = roots.all(p.id).map(r=>clean(r.path))
+      const matches = Object.values(local).filter(l=>l.name === p.name && eq(l.rootPaths?.[0],p.roots[0]))
+      if (!p.legacy && matches.length === 1) p.legacy = matches[0].id
+      p.link = local[p.legacy]?.chatGptBacking?.projectId
+    }
+    const chats = new Map()
+    for (const t of state.prepare("SELECT id,name,cwd,project_id,attached_thread_parent_id parent,archived FROM threads WHERE thread_source='user'").all()) {
+      if (!uuid.test(t.id)) continue
+      const a = assignments[t.id]
+      const matches = projects.filter(p=>(!t.project_id || t.project_id===p.id) &&
+        (!a || (a.projectKind==='local' && a.projectId===p.legacy)))
+      t.assigned = Boolean(t.project_id || a)
+      if (t.assigned && matches.length===1) t.project = matches[0]
+      chats.set(t.id,t)
+    }
+    return {projects,chats}
+  } finally { state.close(); prefs.close() }
+}
+function safeFolder(folder) {
+  if (!folder || !/^[a-z]:\\/i.test(folder)) return false
+  for (let dir=folder; dir!==path.dirname(dir); dir=path.dirname(dir)) {
+    if (!fs.existsSync(dir) || !fs.lstatSync(dir).isDirectory()) return false
+  }
+  return true
+}
+const vm = catalog(source,'source-')
+const host = catalog(target,'target-')
+const rows = []
+for (const t of vm.chats.values()) {
+  const cur = host.chats.get(t.id)
+  if (!cur) continue
+  const row = {id:t.id, title: String(cur.name || t.name || t.id).replace(/[\x00-\x1f\x7f]/g,' '),
+    parent:t.parent, old:cur.cwd, currentProject:cur.project_id, status:'Skip'}
+  rows.push(row)
+  const skip = reason => {row.reason = reason}
+  if (cur.archived || t.archived || cur.parent!==t.parent) { skip('Archived or parent mismatch'); continue }
+  const owner = t.parent && !t.assigned ? vm.chats.get(t.parent) : t
+  const project = owner?.project
+  if (owner?.assigned && !project) { skip('Conflicting source assignments'); continue }
+  if (cur.assigned && !cur.project) { skip('Unresolved host assignment'); continue }
+  const name = project?.name
+  const base = leaf(project?.roots[0] || t.cwd)
+  if (!base || /[. ]$/.test(base) || !leaf(t.cwd)) { skip('Outside supported Documents/ChatGPT folders'); continue }
+  const folder = path.join(documents,'ChatGPT',base)
+  const matches = host.projects.filter(p=>project?.link ? p.link === project.link :
+    eq(p.roots[0],folder) && (!project || p.name===name))
+  if (matches.length>1) { skip('Ambiguous project'); continue }
+  const dest = matches[0]
+  if (cur.project && dest?.id!==cur.project.id) { skip('Keep different host assignment'); continue }
+  if (!dest && (!project || project.link || host.projects.some(p=>p.name===name || p.roots.some(r=>eq(r,folder))))) {
+    skip('No unique host match'); continue
+  }
+  if (!dest && (!name || /[\x00-\x1f]/.test(name))) { skip('Invalid project name'); continue }
+  const mapped = dest?.roots[0] || folder
+  if (!eq(mapped,folder) || !safeFolder(mapped)) { skip('Missing, linked or unexpected target directory'); continue }
+  if (!eq(cur.cwd,t.cwd) && !eq(cur.cwd,mapped)) { skip('Keep changed host directory'); continue }
+  if (t.parent && (!host.chats.has(t.parent) || !eq(t.cwd,owner?.cwd))) { skip('Check side chat separately'); continue }
+  if (t.parent && host.chats.get(t.parent)?.assigned && host.chats.get(t.parent)?.project?.id!==dest?.id) {
+    skip('Parent project differs'); continue
+  }
+  row.name = dest?.name || name
+  row.root = mapped
+  row.project = dest?.id
+  row.create = !dest
+  row.assign = Boolean(project && !t.parent && !cur.assigned)
+  row.move = !eq(cur.cwd,mapped)
+  row.status = row.assign || row.move ? 'Repair' : 'Keep'
+}
+for (const row of rows.filter(r=>r.parent && r.status==='Repair')) {
+  const parent = rows.find(p=>p.id===row.parent)
+  if (!parent || parent.status==='Skip' || !eq(row.root,parent.root)) {
+    row.status='Skip'; row.reason='Parent needs review'
+  }
+}
+// Windows PowerShell 5.1 may decode native output with a legacy code page.
+process.stdout.write(JSON.stringify(rows).replace(/[^\x00-\x7f]/g, c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0')))

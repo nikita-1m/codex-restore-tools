@@ -14,20 +14,22 @@ B   Create and verify backup
 R   Preview and restore latest verified backup
 M   Choose a backup to preview and restore
 C   Merge chat versions
+P   Preview and repair project assignments and working folders after merge
 V   Verify a backup
 O   Open backups folder
 Q   Quit
 
 Close ChatGPT and Codex before backup, restore or merge.
 "@
-choice.exe /c BRMCVOQ /n /m 'Choose [B/R/M/C/V/O/Q]: '
+choice.exe /c BRMCPVOQ /n /m 'Choose [B/R/M/C/P/V/O/Q]: '
 switch ($LASTEXITCODE) {
     1 { & "$PSScriptRoot\Backup-Codex.ps1" -BackupRoot $root }
     2 { & "$PSScriptRoot\Restore-Codex.ps1" -BackupRoot $root -ConfirmLatest }
     3 { & "$PSScriptRoot\Restore-Codex.ps1" -BackupRoot $root -ChooseBackup }
     4 { & "$PSScriptRoot\Merge-CodexChats.ps1" -BackupRoot $root }
-    5 { & "$PSScriptRoot\Verify-Codex.ps1" -BackupRoot $root }
-    6 { Invoke-Item -LiteralPath $root }
-    7 { return }
+    5 { & "$PSScriptRoot\Repair-CodexProjects.ps1" -BackupRoot $root }
+    6 { & "$PSScriptRoot\Verify-Codex.ps1" -BackupRoot $root }
+    7 { Invoke-Item -LiteralPath $root }
+    8 { return }
     default { throw 'No valid choice received.' }
 }

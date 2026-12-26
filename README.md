@@ -23,6 +23,18 @@ Backup and restore skip temporary merge staging folders. A confirmed merge also 
 
 Each merge writes a timestamped log under `logs` with the selection, planned and verified chat IDs, warnings, errors and cleanup results. Logs may contain local paths and chat titles. Review them before sharing.
 
+## Repairing projects after a merge
+
+**C** imports chat history. It leaves the host's credentials, plugins, skills, integration settings and project files in place. Codex may update its own indexes and caches and start configured integrations when resuming chats.
+
+1. Make a current host backup. Close Codex and ChatGPT. Choose **P** and select the same verified source backup used for the merge.
+2. Review each proposed path and project. Missing project folders must be recovered separately. Check any folder rename, especially when a chat was started in an older folder. Only proceed for trusted projects.
+3. Press Enter to cancel, select one number for a trial or enter **ALL**. Confirm with **Y**. Repair parents before their side conversations.
+
+This option requires Node.js with `node:sqlite` (tested on Node 26) and a compatible Codex app server. It compares copies of the two local catalogs, matches shared user chat IDs and maps direct subfolders of `Documents\ChatGPT`. It skips archived chats, ambiguous matches and conflicting host assignments. A missing local project may be created for a recovered folder. Codex applies and verifies changes through its app server. No sidebar layout or timestamps are explicitly written. Desktop visibility still depends on the installed app. Changes are incremental. If interrupted, run a fresh preview before retrying.
+
+Direct PowerShell use with `scripts\Repair-CodexProjects.ps1 -BackupPath '<verified backup>'` is preview-only.
+
 ## Getting started
 
 Download or clone the repository and double-click `Codex Backup and Restore.cmd`. The menu requests administrator access through Windows UAC automatically. Approve it with the same Windows account. Canceling the prompt or switching accounts stops the launcher. The `/preview` shortcut and direct PowerShell scripts run with your current permissions.
@@ -35,6 +47,7 @@ Requires Windows PowerShell 5.1 and Robocopy, both included with modern Windows 
 | **R** | Restore the latest verified backup |
 | **M** | Manually select a backup to restore |
 | **C** | Merge conversations from a backup |
+| **P** | Preview and repair projects for already merged chats |
 | **V** | Verify an existing backup |
 | **O** | Open the backups folder |
 | **Q** | Quit |
