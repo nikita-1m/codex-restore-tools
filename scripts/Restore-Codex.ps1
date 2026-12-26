@@ -47,6 +47,7 @@ $selectedBackup = Get-RestorableBackup -Path $BackupPath
 $backup = $selectedBackup.Folder
 $homeFolder = $selectedBackup.HomeFolder
 
+$staged = @()
 $workspace = $null
 $contents = $backup.FullName
 try {
@@ -104,6 +105,7 @@ try {
             throw "Expected a regular destination folder: $target"
         }
         [pscustomobject]@{
+            CodexHome = $entry.Key -eq $homeFolder
             Source = Join-Path $contents $entry.Key
             Target = $target
             Parent = $parent
@@ -157,11 +159,12 @@ try {
     Write-Host 'Starting restore. Staging and verification progress will appear below.'
     foreach ($item in $plan) {
         New-Item -ItemType Directory -Path $item.Stage | Out-Null
-        $copyCode = Invoke-RobocopyWithProgress -Source $item.Source -Destination $item.Stage -Status "Staging $($item.Target)"
+        $staged += $item
+        $copyCode = Invoke-RobocopyWithProgress -Source $item.Source -Destination $item.Stage -CodexHome:$item.CodexHome -Status "Staging $($item.Target)"
         if ($copyCode -ge 8) {
             throw "Staging failed with code $copyCode. Live folders were untouched. Staging: $($item.Stage)"
         }
-        $verifyCode = Invoke-RobocopyWithProgress -Source $item.Source -Destination $item.Stage -Status "Verifying staged copy for $($item.Target)" -Verify
+        $verifyCode = Invoke-RobocopyWithProgress -Source $item.Source -Destination $item.Stage -CodexHome:$item.CodexHome -Status "Verifying staged copy for $($item.Target)" -Verify
         if ($verifyCode -ne 0) {
             throw "Staging verification reported code $verifyCode. Live folders were untouched. Staging: $($item.Stage)"
         }
@@ -194,6 +197,8 @@ try {
             }
         }
         if ($recoveryErrors) {
+            # Retain all recovery material if rollback was incomplete.
+            $staged = @()
             throw "Restore failed: $($restoreError.Exception.Message). Recovery needs attention: $($recoveryErrors -join '; ')"
         }
         throw "Restore failed. Original folders are back in place. $($restoreError.Exception.Message)"
@@ -206,5 +211,10 @@ try {
     }
     Write-Output 'RESTORE COMPLETE. Open ChatGPT and check a recent local chat and its project files.'
 } finally {
+    foreach ($item in $staged) {
+        if (Test-Path -LiteralPath $item.Stage -PathType Container) {
+            Remove-OperationDirectory $item.Stage $item.Parent Restore
+        }
+    }
     if ($workspace) { Remove-BackupWorkspace $workspace }
 }

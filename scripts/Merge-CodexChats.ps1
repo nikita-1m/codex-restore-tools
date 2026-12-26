@@ -17,6 +17,8 @@ if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
 . (Join-Path $PSScriptRoot 'Codex-ChatIndex.ps1')
 . (Join-Path $PSScriptRoot 'Codex-ChatVersions.ps1')
 
+. "$PSScriptRoot/Operation-Cleanup.ps1"
+
 function Get-CodexChatFiles {
     param([string]$Root)
 
@@ -181,12 +183,12 @@ function Copy-CodexChatFiles {
         }
     } catch {
         foreach ($file in $files | Where-Object Added) {
-            [IO.File]::Delete($file.Destination)
+            Remove-TemporaryFile $file.Destination
         }
         throw
     } finally {
         foreach ($file in $files) {
-            [IO.File]::Delete($file.Temporary)
+            Remove-TemporaryFile $file.Temporary
         }
     }
 }
@@ -361,6 +363,12 @@ try {
     }
 
     Assert-MergeAppClosed
+    # Only clean old plugin caches after confirmation and under the exclusive merge lock.
+    foreach ($old in Get-MergeStagingDirectory $codexRoot) {
+        if ($old.FullName -ne $scratch) {
+            Remove-OperationDirectory $old.FullName $codexRoot Merge -CacheOnly
+        }
+    }
     $index = Start-CodexChatIndex $codexRoot
     $indexed = Get-IndexedCodexChats $index @($changes | ForEach-Object { $_.Id; $_.Superseded } | Select-Object -Unique) $changes
     $currentChats = Get-CodexChatFiles $codexRoot
@@ -474,12 +482,7 @@ try {
     } finally {
         try {
             if (Test-Path -LiteralPath $scratch -PathType Container) {
-                $temporary = Get-Item -LiteralPath $scratch -Force
-                if ($temporary.Parent.FullName -eq $codexRoot -and
-                    $temporary.Name -match '^\.chat-merge-staging-[0-9a-f]{32}$' -and
-                    !($temporary.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                    [IO.Directory]::Delete((ConvertTo-WindowsFilePath $temporary.FullName), $true)
-                }
+                Remove-OperationDirectory $scratch $codexRoot Merge
             }
         } finally {
             $lock.Dispose()

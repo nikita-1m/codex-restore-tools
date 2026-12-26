@@ -1,4 +1,5 @@
-﻿function Disable-LauncherQuickEdit {
+﻿. "$PSScriptRoot/Operation-Cleanup.ps1"
+function Disable-LauncherQuickEdit {
     if ($env:CODEX_BACKUP_LAUNCHER -ne '1' -or [Console]::IsInputRedirected) {
         return
     }
@@ -71,6 +72,7 @@ function Invoke-RobocopyWithProgress {
         [string]$Destination,
         [string]$Status,
         [switch]$Verify,
+        [switch]$CodexHome,
         [string]$LogPath
     )
 
@@ -80,6 +82,13 @@ function Invoke-RobocopyWithProgress {
         $options += @('/V', '/FP', '/TS', '/BYTES', ('/UNILOG+:"{0}"' -f $LogPath))
     } else {
         $options += @('/NFL', '/NDL')
+    }
+    if ($CodexHome) {
+        $staging = @(Get-MergeStagingDirectory $Source)
+        if ($staging.Count) {
+            $options += '/XD'
+            foreach ($folder in $staging) { $options += ('"{0}"' -f $folder.FullName) }
+        }
     }
     if ($Verify) {
         $options += '/L'

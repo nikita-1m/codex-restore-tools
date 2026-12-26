@@ -1,6 +1,7 @@
 ﻿# VMware Shared Folders can reject long paths even with the extended UNC prefix.
 # Keep the directory tree on a local volume and publish a single checked ZIP.
 . "$PSScriptRoot/Integrity.ps1"
+. "$PSScriptRoot/Operation-Cleanup.ps1"
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -11,30 +12,8 @@ function New-BackupWorkspace {
 }
 
 function Remove-BackupWorkspace {
-    param([string]$Path)
-
-    if (!$Path) { return }
-    $folder = Get-Item -LiteralPath $Path -Force
-    if ($folder.Name -notmatch '^codex-pack-[a-f0-9]{32}$' -or
-        $folder.Parent.FullName -ne [IO.Path]::GetTempPath().TrimEnd('\') -or
-        ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Unexpected temporary directory: $Path"
-    }
-    $root = '\\?\' + $folder.FullName
-    # Robocopy preserves read-only attributes. Never follow directory links.
-    $pending = New-Object 'Collections.Generic.Stack[string]'
-    $pending.Push($root)
-    while ($pending.Count) {
-        foreach ($item in [IO.Directory]::EnumerateFileSystemEntries($pending.Pop())) {
-            $attributes = [IO.File]::GetAttributes($item)
-            if ($attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-            if ($attributes -band [IO.FileAttributes]::ReadOnly) {
-                [IO.File]::SetAttributes($item, $attributes -bxor [IO.FileAttributes]::ReadOnly)
-            }
-            if ($attributes -band [IO.FileAttributes]::Directory) { $pending.Push($item) }
-        }
-    }
-    [IO.Directory]::Delete($root, $true)
+    param([string]$Path, [scriptblock]$Log)
+    if ($Path) { Remove-OperationDirectory $Path ([IO.Path]::GetTempPath()) Package -Log $Log }
 }
 
 function Write-VMwareBackup {
@@ -102,7 +81,7 @@ function Write-VMwareBackup {
         if ($outer -cnotcontains "$expected  Backup.zip") { throw 'Shared ZIP checksum mismatch.' }
         $outer | Set-Content -LiteralPath (Join-Path $Destination 'SHA256.txt') -Encoding UTF8
     } finally {
-        [IO.File]::Delete($localZip)
+        Remove-TemporaryFile $localZip
     }
 }
 
@@ -141,7 +120,7 @@ function Expand-VMwareBackup {
             if ($attributes) { [IO.File]::SetAttributes($path, $attributes) }
         }
     } finally { $zip.Dispose() }
-    [IO.File]::Delete($localZip)
+    Remove-TemporaryFile $localZip
     if (!(Test-Path -LiteralPath (Join-Path $root 'SHA256.txt') -PathType Leaf)) { throw 'Missing archive inventory.' }
     Test-BackupInventory $root
     if ((Get-BackupHomeFolder $root) -ne 'Codex-home') { throw 'Missing archived Codex sessions.' }

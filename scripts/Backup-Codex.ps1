@@ -92,7 +92,7 @@ try {
 
     foreach ($entry in $sources.GetEnumerator()) {
         $target = Join-Path $contents $entry.Key
-        $copyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -LogPath $logPath -Status "Copying $($entry.Key)"
+        $copyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -CodexHome:($entry.Key -eq 'Codex-home') -LogPath $logPath -Status "Copying $($entry.Key)"
         if ($copyCode -ge 8) {
             throw "Robocopy failed with code $copyCode for $($entry.Value). Incomplete backup: $destination"
         }
@@ -100,7 +100,7 @@ try {
 
     foreach ($entry in $sources.GetEnumerator()) {
         $target = Join-Path $contents $entry.Key
-        $verifyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -LogPath $logPath -Status "Verifying $($entry.Key)" -Verify
+        $verifyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -CodexHome:($entry.Key -eq 'Codex-home') -LogPath $logPath -Status "Verifying $($entry.Key)" -Verify
         if ($verifyCode -ne 0) {
             throw "Verification reported code $verifyCode for $($entry.Value). Backup requires review: $destination"
         }
@@ -127,6 +127,6 @@ try {
     }
     throw
 } finally {
-    if ($workspace) { Remove-BackupWorkspace $workspace }
+    if ($workspace) { Remove-BackupWorkspace $workspace -Log { param($message) Write-BackupLog $logPath $message } }
 }
 Write-Output "BACKUP VERIFIED - $destination"
