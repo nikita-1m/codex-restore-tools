@@ -7,7 +7,8 @@ param(
     [switch]$IncludeEmptySideChats,
     [switch]$IncludeSubagents,
     [switch]$IncludeGuardianReviews,
-    [switch]$SkipProjectRepair
+    [switch]$SkipProjectRepair,
+    [switch]$SkipPinRestore
 )
 
 $ErrorActionPreference = 'Stop'
@@ -390,6 +391,7 @@ try {
         Write-MergeStatus 'No chat versions to merge.'
         return
     }
+    if ($options.SkipPinRestore) { $SkipPinRestore=$true }
     $repairs = @()
     $incoming = @(foreach ($item in $changes) {
         if (!$item.Archived -and $item.Category -in 'Main','Side','EmptySide') {
@@ -567,7 +569,7 @@ try {
                 if (!$now -or $now.status -ne 'Repair' -or $now.project -ne $row.project -or
                     $now.name -cne $row.name -or $now.parent -ne $row.parent -or
                     $now.currentProject -ne $row.currentProject -or $now.create -ne $row.create -or
-                    $now.sidebarStamp -ne $row.sidebarStamp -or
+                    $now.sidebarStamp -ne $row.sidebarStamp -or $now.pin -ne $row.pin -or
                     $now.register -ne $row.register -or $now.desktopId -ne $row.desktopId -or
                     $now.assign -ne $row.assign -or $now.move -ne $row.move -or
                     !(Test-SameDirectory $now.old $row.old) -or !(Test-SameDirectory $now.root $row.root) -or

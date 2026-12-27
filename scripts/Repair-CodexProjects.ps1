@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([string]$BackupRoot, [string]$BackupPath)
+param([string]$BackupRoot, [string]$BackupPath, [switch]$SkipPinRestore)
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Backup-Catalog.ps1"
@@ -43,6 +43,16 @@ try {
         $changes=@($changes[[int]$choice-1])
         if ($changes[0].parent -and ($rows | Where-Object { $_.id -eq $changes[0].parent -and $_.status -eq 'Repair' })) {
             throw 'Repair the parent first, or select ALL.'
+        }
+    }
+    if ($changes | Where-Object pin) {
+        $answer=Read-Host 'Restore the listed pins for newly registered projects? [Y/n]'
+        if ($answer -notin '','Y','N') { throw 'Choose Y or N.' }
+        if ($answer -eq 'N') {
+            $SkipPinRestore=$true
+            foreach ($row in $changes | Where-Object pin) { $row.pin=$false }
+            foreach ($row in $rows | Where-Object pin) { $row.pin=$false }
+            Write-Host 'Project pins will be left unchanged.'
         }
     }
     if ((Read-Host "Apply $($changes.Count) repairs? [y/N]") -ne 'Y') { return }

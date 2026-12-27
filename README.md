@@ -37,11 +37,11 @@ Use **P** for chats already on this machine, including imports where you skipped
 
 This option requires Node.js with `node:sqlite` (tested on Node 26) and a compatible Codex app server. It compares copies of the two local catalogs, matches shared user chat IDs and maps direct subfolders of `Documents\ChatGPT`. It skips archived chats, ambiguous matches and conflicting host assignments. A missing local project may be created for a recovered folder. Codex applies and verifies chat changes through its app server. The tool does not reorder existing entries, adjust chat timestamps or restore open tabs. Changes are incremental. If interrupted, run a fresh preview before retrying.
 
-### Sidebar registration
+### Sidebar and pins
 
-Both **C** and **P** register missing local projects in desktop settings. **P** can do this even when the chats already have the right working directories. A new project is appended once. Only selected main chats receive desktop assignments. Side chats retain their parent links.
+Both **C** and **P** register missing local projects in desktop settings. **P** can do this even when the chats already have the right working directories. A new project is appended once and pinned if both source pin lists agree. **C** accepts **N** to omit pins. **P** prompts when pins are proposed. Both scripts accept `-SkipPinRestore`. Existing projects keep their pin state, including manual unpins. Only selected main chats receive desktop assignments. Side chats retain their parent links.
 
-Keep both apps closed. Registration requires matching, unambiguous account settings and a unique single-folder local project. Linked, conflicting or unsupported registrations are skipped. Check the preview for **add to sidebar** before confirming. A preview makes no changes.
+Keep both apps closed. Registration requires matching, unambiguous account settings and a unique single-folder local project. Linked, conflicting or unsupported registrations are skipped. Check the preview for **add to sidebar** and **restore project pin** before confirming. A preview makes no changes.
 
 The tool verifies a private copy of the desktop settings database under `CODEX_HOME\sidebar-recovery-…\desktop.sqlite` before updating sidebar settings in one SQLite transaction. Keep this copy secure. It covers desktop settings only. Earlier chat imports and project changes can remain if registration fails. Create and verify a full host backup first. Reopen Codex to check the sidebar after completion. Desktop settings are version-dependent.
 
@@ -92,6 +92,7 @@ For example, to transfer conversations from a VM to your host machine:
 | **E** | Include empty side conversations | `-IncludeEmptySideChats` |
 | **S** | Include other automated subagents | `-IncludeSubagents` |
 | **G** | Include Guardian reviews | `-IncludeGuardianReviews` |
+| **N** | Leave new projects unpinned | `-SkipPinRestore` |
 | **X** | Skip project and working directory repair | `-SkipProjectRepair` |
 
 Combine letters as needed, for example **ESG** to include every category. **M** and **E** are mutually exclusive. **Q** cancels. Excluded chats stay in the backup.

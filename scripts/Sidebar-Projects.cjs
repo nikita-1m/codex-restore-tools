@@ -71,6 +71,7 @@ function plan(vm, host, source, dest, row) {
     check(!Object.hasOwn(b.assignments,row.id),'Existing desktop assignment')
     row.register=!local
     row.desktopId=local?.id
+    row.pin=!local && a.pins.includes(from.id) && a.pinned.includes(token(from.id))
     row.sidebarStamp=b.stamp
   } catch (e) { row.sidebarWarning=e.message }
 }
@@ -115,6 +116,10 @@ function update(state,rows) {
         state.links[id]=row.project
         state.order.push(id)
         state.sidebar.push(token(id))
+        if (row.pin) {
+          state.pins.push(id)
+          state.pinned.push(token(id))
+        }
       }
     }
     check(id && state.links[id]===row.project && unique(Object.values(state.projects),row.name,row.root)?.id===id)

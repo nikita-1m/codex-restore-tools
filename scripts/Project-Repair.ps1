@@ -26,6 +26,7 @@ function Get-ProjectPlan {
     $output = & $node --no-warnings "$PSScriptRoot\Plan-Projects.cjs" $source $homeRoot $work $documents $Phase
     if ($LASTEXITCODE -ne 0) { throw 'Could not read the project snapshots. Check the backup and Node.js version.' }
     foreach ($entry in ($output | ConvertFrom-Json)) {
+        if ($SkipPinRestore -and $entry.pin) { $entry.pin=$false }
         $entry
     }
 }
@@ -51,6 +52,7 @@ function Show-ProjectChanges {
         $action = if ($row.parent) { 'keep side link' } elseif ($row.assign) { 'assign' } else { 'keep assignment' }
         if ($row.create -and $row.assign) { $action += ', create local project if missing' }
         if ($row.register) { $action += ', add to sidebar' }
+        if ($row.pin) { $action += ', restore project pin' }
         if ($row.sidebarStamp) { $action += ', link in desktop' }
         if ($row.move -and (Split-Path $row.old -Leaf) -ne (Split-Path $row.root -Leaf)) { $action += ', folder name changes' }
         Write-Host "$($i+1). $($row.title) ($($row.id))"

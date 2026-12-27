@@ -311,18 +311,20 @@ function Get-MergeSelection {
         Write-Host '  M  Main chats only (omit side chats)     E  Include empty side chats'
         Write-Host '  S  Include other subagents               G  Include Guardian reviews'
         Write-Host '  X  Skip project and working directory repair (enabled by default)'
+        Write-Host '  N  Leave new sidebar projects unpinned'
         $letters = (Read-Host 'Options [Enter for defaults, Q to cancel]') -replace '[,\s]', ''
         if ($letters -eq 'Q') { return }
-        if ($letters -match '^[MESGX]*$' -and $letters -notmatch 'M.*E|E.*M') {
+        if ($letters -match '^[MESGXN]*$' -and $letters -notmatch 'M.*E|E.*M') {
             return @{
                 MainOnly = $letters -match 'M'
                 IncludeEmptySideChats = $letters -match 'E'
                 IncludeSubagents = $letters -match 'S'
                 IncludeGuardianReviews = $letters -match 'G'
                 SkipProjectRepair = $letters -match 'X'
+                SkipPinRestore = $letters -match 'N'
             }
         }
-        Write-Host 'Choose M or E, or leave both out. Only M, E, S, G and X are valid options.'
+        Write-Host 'Choose M or E, or leave both out. Only M, E, S, G, X and N are valid options.'
     }
 }
 
