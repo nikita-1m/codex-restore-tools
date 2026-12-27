@@ -14,8 +14,7 @@ while ($true) {
     Write-Host "Backups: $root ($($available.Count) available)"
     Write-Host
     Write-MenuItem B 'Preview and create a backup'
-    Write-MenuItem R 'Preview and restore latest verified backup'
-    Write-MenuItem M 'Choose a backup to preview and restore'
+    Write-MenuItem R 'Choose a backup to preview and restore'
     Write-MenuItem C 'Merge chat versions and optionally repair projects'
     Write-MenuItem P 'Preview and repair projects after merge'
     Write-MenuItem V 'Verify a backup'
@@ -23,14 +22,18 @@ while ($true) {
     Write-MenuItem Q 'Quit'
     Write-Host
     Write-Host 'Close ChatGPT and Codex before backup, restore or merge.' -ForegroundColor Yellow
-    $key = Read-MenuKey BRMCPVOQ
+    $key = Read-MenuKey BRCPVOQ
     if ($key -eq 'B') {
         & "$PSScriptRoot\Backup-Codex.ps1" -BackupRoot $root -ConfirmBackup
         continue
     }
+    if ($key -eq 'R') {
+        Show-MenuHeader 'RESTORE BACKUP'
+        & "$PSScriptRoot\Restore-Codex.ps1" -BackupRoot $root -ChooseBackup
+        $null = Read-Host 'Press Enter to return to the main menu'
+        continue
+    }
     switch ($key) {
-        R { & "$PSScriptRoot\Restore-Codex.ps1" -BackupRoot $root -ConfirmLatest }
-        M { & "$PSScriptRoot\Restore-Codex.ps1" -BackupRoot $root -ChooseBackup }
         C { & "$PSScriptRoot\Merge-CodexChats.ps1" -BackupRoot $root }
         P { & "$PSScriptRoot\Repair-CodexProjects.ps1" -BackupRoot $root }
         V { & "$PSScriptRoot\Verify-Codex.ps1" -BackupRoot $root }

@@ -114,13 +114,19 @@ function Select-CodexBackup {
         return
     }
 
-    $backups = @($backups | Sort-Object -Property Verified, Path -Descending)
+    $backups = @($backups | Sort-Object -Property @{Expression={
+        $folder = Get-Item -LiteralPath $_.Path
+        $start = Get-BackupStart $folder
+        if ($start -ne [datetime]::MinValue) { $start }
+        elseif ($_.Verified) { (Get-Item -LiteralPath (Join-Path $_.Path 'VERIFIED.txt')).LastWriteTime }
+        else { $folder.LastWriteTime }
+    }}, Path -Descending)
     Write-Host 'Available backups'
     for ($index = 0; $index -lt $backups.Count; $index++) {
         $backup = $backups[$index]
-        $label = if ($backup.Verified) { 'verified' } else { 'manual, unverified' }
-        Write-Host ('  {0}. [{1}] {2}' -f ($index + 1), $label, $backup.Path)
-        Write-Host "     $($backup.Date)"
+        $latest = if ($index -eq 0) { ' (latest)' } else { '' }
+        $status = if (!$backup.Verified) { ' [manual, unverified]' } else { '' }
+        Write-Host ('  {0}. {1}{2}{3}' -f ($index + 1), (Split-Path $backup.Path -Leaf), $latest, $status)
     }
     while ($true) {
         $answer = Read-Host 'Enter a backup number, or press Enter to cancel'

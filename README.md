@@ -11,11 +11,11 @@ I built this while automating desktop application tests. Each time I reverted a 
 | Goal | Choose | What happens |
 | --- | --- | --- |
 | Save work before a rollback | **B** | Creates a timestamped backup and verifies it with SHA-256 checksums. |
-| Recover a workspace | **R** for the latest backup or **M** to choose one | Previews the destinations, verifies the staged files, then replaces the selected folders. Keeps the previous folders for recovery. |
+| Recover a workspace | **R** to choose a backup (newest marked **(latest)**) | Previews the destinations, verifies the staged files, then replaces the selected folders. Keeps the previous folders for recovery. |
 | Combine chats from two machines | **C** | Compares conversation histories, skips duplicates and keeps both versions when they diverge. |
 | Reconnect chats to projects | **P** | Previews working folder fixes and can restore missing sidebar projects and pins. |
 
-**Merge or restore?** Choose **C** to keep working on the destination PC with chats from both machines. Choose **R** or **M** to replace entire folders with their backed-up versions. A chat merge leaves project files and sign-in settings in place.
+**Merge or restore?** Choose **C** to keep working on the destination PC with chats from both machines. Choose **R** to replace entire folders with their backed-up versions. A chat merge leaves project files and sign-in settings in place.
 
 ## Quick start
 
