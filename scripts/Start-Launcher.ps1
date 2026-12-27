@@ -26,5 +26,5 @@ try {
     $result = 1
     Write-Host ($_ | Out-String) -ForegroundColor Red
 }
-$null = Read-Host 'Press Enter to close'
+if ($result) { $null = Read-Host 'Press Enter to close' }
 exit $result

@@ -36,18 +36,21 @@ while ($true) {
         } while ($next -eq 'R')
         continue
     }
-    if ($key -eq 'R') {
-        Show-MenuHeader 'RESTORE BACKUP'
-        & "$PSScriptRoot\Restore-Codex.ps1" -BackupRoot $root -ChooseBackup
-        $null = Read-Host 'Press Enter to return to the main menu'
+    if ($key -eq 'Q') { return }
+    if ($key -eq 'O') {
+        Invoke-Item -LiteralPath $root
         continue
     }
+    $titles = @{ R='RESTORE BACKUP'; C='MERGE CHATS'; P='REPAIR PROJECTS'; V='VERIFY BACKUP' }
+    Show-MenuHeader $titles[$key]
     switch ($key) {
+        R { & "$PSScriptRoot\Restore-Codex.ps1" -BackupRoot $root -ChooseBackup }
         C { & "$PSScriptRoot\Merge-CodexChats.ps1" -BackupRoot $root }
         P { & "$PSScriptRoot\Repair-CodexProjects.ps1" -BackupRoot $root }
         V { & "$PSScriptRoot\Verify-Codex.ps1" -BackupRoot $root }
-        O { Invoke-Item -LiteralPath $root }
-        Q { return }
     }
-    return
+    Write-Host
+    Write-MenuItem M 'Return to main menu'
+    Write-MenuItem Q 'Quit'
+    if ((Read-MenuKey MQ) -eq 'Q') { return }
 }
