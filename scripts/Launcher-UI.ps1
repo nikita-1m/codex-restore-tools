@@ -16,9 +16,13 @@ function Write-MenuItem {
 
 function Read-MenuKey {
     param([string]$Keys)
-    choice.exe /c $Keys /n /m "Choose [$($Keys.ToCharArray() -join '/')]: "
+    # Keep the native prompt and echo out of the function's return value.
+    Write-Host "Choose [$($Keys.ToCharArray() -join '/')]: " -NoNewline
+    $null = choice.exe /c $Keys /n
     if ($LASTEXITCODE -lt 1 -or $LASTEXITCODE -gt $Keys.Length) { throw 'No valid choice received.' }
-    return [string]$Keys[$LASTEXITCODE - 1]
+    $selected = [string]$Keys[$LASTEXITCODE - 1]
+    Write-Host $selected
+    return $selected
 }
 
 function Get-BackupEstimate {
