@@ -91,7 +91,7 @@ Repair requires Node.js with `node:sqlite` (tested on Node 26) and a compatible 
 
 ## ZIP backups and recovery
 
-Keep ChatGPT and Codex closed until **BACKUP VERIFIED** appears. The tool hashes each file as it writes the archive, reopens the ZIP to verify its contents, then checks the destination copy. It compares source paths, sizes, timestamps and attributes again before publishing. Changes that preserve all these properties can go undetected. Linked files and directories cause a backup error.
+Keep ChatGPT and Codex closed until **BACKUP VERIFIED** appears. The tool hashes each file as it writes the archive, reopens the ZIP to verify its contents, then checks the destination copy. It compares source paths, sizes, timestamps and attributes again before publishing. Changes that preserve all these properties can go undetected. The scanner skips and logs nested directory junctions without following them. A target inside the source folders is backed up under its own path. Symbolic links, other reparse points and linked source roots still stop the backup.
 
 After an interruption, the launcher offers to remove inactive staging folders. Keep any folder you are unsure about. Free space or reconnect the share as needed and retry from the preview. Existing verified backups are never overwritten by a new backup.
 

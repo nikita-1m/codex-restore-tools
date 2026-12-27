@@ -4,6 +4,8 @@ using System.IO.Compression;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace CodexBackup {
 public sealed class DirectZip {
@@ -19,7 +21,12 @@ public sealed class DirectZip {
     public long Files { get; private set; }
     public long Bytes { get; private set; }
 
-    public DirectZip(Dictionary<string,string> sources) {
+    readonly HashSet<string> skipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    readonly Action<string> onSkip;
+
+    public DirectZip(Dictionary<string,string> sources) : this(sources, null) { }
+    public DirectZip(Dictionary<string,string> sources, Action<string> onSkip) {
+        this.onSkip = onSkip;
         roots = sources;
         items = Scan();
         foreach (var pair in items) {
@@ -55,7 +62,8 @@ public sealed class DirectZip {
                     if (source.Key == "Codex-home" && relative.StartsWith(".chat-merge-staging-", StringComparison.OrdinalIgnoreCase)
                         && System.Text.RegularExpressions.Regex.IsMatch(relative, @"(?i)^\.chat-merge-staging-[a-f0-9]{32}$")
                         && Directory.Exists(file)) continue;
-                    var item = Inspect(file);
+                    var item = Inspect(file, source.Key.Length > 0);
+                    if (item == null) continue;
                     result.Add(name, item);
                     if (item.Directory) dirs.Push(file);
                 }
@@ -64,10 +72,45 @@ public sealed class DirectZip {
         return result;
     }
 
-    static Item Inspect(string path) {
+    // Open the link itself. Directory symlinks and volume mounts also have ReparsePoint set.
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share,
+        IntPtr security, FileMode mode, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(SafeFileHandle handle, uint code, IntPtr input,
+        int inputSize, [Out] byte[] data, int size, out int returned, IntPtr overlapped);
+
+    static bool IsJunction(string path) {
+        const uint openReparsePoint = 0x00200000, backupSemantics = 0x02000000;
+        const uint getReparsePoint = 0x000900A8, mountPoint = 0xA0000003;
+        using (var handle = CreateFileW(path, 0, FileShare.ReadWrite | FileShare.Delete,
+                IntPtr.Zero, FileMode.Open, openReparsePoint | backupSemantics, IntPtr.Zero)) {
+            byte[] data = new byte[16384];
+            int count;
+            if (handle.IsInvalid || !DeviceIoControl(handle, getReparsePoint, IntPtr.Zero, 0,
+                    data, data.Length, out count, IntPtr.Zero))
+                throw new IOException("Could not identify the directory link: " + path);
+            if (count < 16 || BitConverter.ToUInt32(data, 0) != mountPoint) return false;
+            // A junction has a drive-rooted substitute name. Volume mounts use a volume GUID.
+            int offset = 16 + BitConverter.ToUInt16(data, 8);
+            int length = BitConverter.ToUInt16(data, 10);
+            if (offset + length > count || length % 2 != 0) return false;
+            string target = Encoding.Unicode.GetString(data, offset, length);
+            return target.StartsWith(@"\??\", StringComparison.Ordinal) && target.Length >= 7 &&
+                Char.IsLetter(target[4]) && target[5] == ':' && target[6] == '\\';
+        }
+    }
+
+    Item Inspect(string path, bool allowJunction = false) {
         var item = new Item { Path = path, Attributes = File.GetAttributes(path) };
-        if ((item.Attributes & FileAttributes.ReparsePoint) != 0)
+        if ((item.Attributes & FileAttributes.ReparsePoint) != 0) {
+            if (allowJunction && item.Directory && IsJunction(path)) {
+                if (skipped.Add(path) && onSkip != null) onSkip(path);
+                return null;
+            }
             throw new IOException("Cannot back up a linked file or directory: " + path);
+        }
         item.Modified = File.GetLastWriteTimeUtc(path);
         if (!item.Directory) item.Size = new FileInfo(path).Length;
         return item;

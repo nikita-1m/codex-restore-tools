@@ -8,6 +8,11 @@ function Initialize-DirectZip {
     }
 }
 
+function Format-BackupPath {
+    param([string]$Text)
+    $Text.Replace('\\?\UNC\', '\\').Replace('\\?\', '')
+}
+
 function Assert-BackupAppsClosed {
     if (Get-Process -Name 'ChatGPT','Codex' -ErrorAction SilentlyContinue) {
         throw 'Fully exit ChatGPT and Codex before backing up. Close both apps and retry.'
@@ -99,7 +104,12 @@ function Write-DirectBackup {
                 throw 'No Codex sessions folder found.'
             }
         }
-        $plan = [CodexBackup.DirectZip]::new($roots)
+        $onSkip = {
+            param($link)
+            $message = "Skipped directory junction: $(Format-BackupPath $link)"
+            if ($LogPath) { Write-BackupLog $LogPath $message } else { Write-Host $message }
+        }
+        $plan = [CodexBackup.DirectZip]::new($roots, $onSkip)
         if ($MenuState) { $MenuState.Files = $plan.Files; $MenuState.Bytes = $plan.Bytes }
         foreach ($message in Get-ZipSpaceWarnings $parent $plan.Bytes) {
             if ($LogPath) { Write-BackupLog $LogPath $message }
