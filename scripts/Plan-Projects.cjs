@@ -1,5 +1,6 @@
 // Inspect disposable database copies only. The desktop and app server use different IDs.
 'use strict'
+const sidebar = require('./Sidebar-Projects.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
@@ -57,7 +58,7 @@ function catalog(root, label) {
       if (t.assigned && matches.length===1) t.project = matches[0]
       chats.set(t.id,t)
     }
-    return {projects,chats}
+    return {projects,chats,desktop:sidebar.inspect(prefs,label==='target-' ? root : null)}
   } finally { state.close(); prefs?.close() }
 }
 function safeFolder(folder) {
@@ -125,7 +126,8 @@ for (const t of candidates.values()) {
   row.create = !dest
   row.assign = Boolean(project && !t.parent && !cur.assigned)
   row.move = !eq(cur.cwd,mapped)
-  row.status = row.assign || row.move ? 'Repair' : 'Keep'
+  sidebar.plan(vm,host,project,dest,row)
+  row.status = row.assign || row.move || row.sidebarStamp ? 'Repair' : 'Keep'
 }
 for (const row of rows.filter(r=>r.parent && r.status==='Repair')) {
   const parent = rows.find(p=>p.id===row.parent)

@@ -32,6 +32,7 @@ try {
     $changes = @($rows | Where-Object status -EQ Repair | Sort-Object { [bool]$_.parent },name,title)
     foreach ($row in $rows | Where-Object status -EQ Skip) { Write-Warning "Skipped $($row.title) ($($row.id)). $($row.reason)" }
     Write-Host "Shared chats: $($rows.Count). Proposed repairs: $($changes.Count)."
+    foreach ($row in $rows | Where-Object sidebarWarning) { Write-Warning "Sidebar skipped for $($row.title). $($row.sidebarWarning)" }
     Show-ProjectChanges $changes
     if (!$interactive -or !$changes.Count) { Write-Host 'Preview only. No changes made.'; return }
     Write-Host 'Only select trusted projects. Codex may start configured integrations when resuming chats.'
@@ -51,8 +52,8 @@ try {
     if ((ConvertTo-Json -InputObject $fresh -Compress) -cne (ConvertTo-Json -InputObject $rows -Compress)) {
         throw 'Projects changed during preview. Review a fresh plan.'
     }
-    $script:mergeCodexCli = Resolve-MergeCodexCli $workspace
-    Invoke-ProjectRepairs $homeRoot $changes
+    if ($changes | Where-Object { $_.assign -or $_.move }) { $script:mergeCodexCli = Resolve-MergeCodexCli $workspace }
+    Invoke-ProjectRepairs $homeRoot $changes $workspace
 } catch {
     Write-Warning 'Stopped. Previously applied changes may remain. Check the preview before retrying.'
     throw

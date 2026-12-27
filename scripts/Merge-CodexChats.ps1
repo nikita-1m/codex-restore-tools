@@ -412,6 +412,7 @@ try {
             }
             $repairs = @($projects | Where-Object status -EQ Repair | Sort-Object { [bool]$_.parent },name,title)
             Write-MergeStatus "Proposed project repairs for new chats: $($repairs.Count)."
+            foreach ($row in $projects | Where-Object sidebarWarning) { Write-MergeWarning "Sidebar skipped for $($row.title). $($row.sidebarWarning)" }
             Show-ProjectChanges $repairs
             foreach ($row in $repairs) { Write-MergeLog "Proposed $($row.id): $($row.old) -> $($row.root), project $($row.name)" }
             if ($repairs.Count) { Write-MergeStatus 'Confirmation includes these repairs. Only proceed for trusted projects. Choose X in the options to skip repairs.' }
@@ -566,6 +567,8 @@ try {
                 if (!$now -or $now.status -ne 'Repair' -or $now.project -ne $row.project -or
                     $now.name -cne $row.name -or $now.parent -ne $row.parent -or
                     $now.currentProject -ne $row.currentProject -or $now.create -ne $row.create -or
+                    $now.sidebarStamp -ne $row.sidebarStamp -or
+                    $now.register -ne $row.register -or $now.desktopId -ne $row.desktopId -or
                     $now.assign -ne $row.assign -or $now.move -ne $row.move -or
                     !(Test-SameDirectory $now.old $row.old) -or !(Test-SameDirectory $now.root $row.root) -or
                     ($now.parent -and $fresh[$now.parent].status -eq 'Repair' -and !$approved[$now.parent])) {
@@ -577,7 +580,7 @@ try {
             })
             if ($ready.Count) {
                 Assert-MergeAppClosed
-                Invoke-ProjectRepairs $codexRoot $ready
+                Invoke-ProjectRepairs $codexRoot $ready $scratch
                 foreach ($row in $ready) { Write-MergeLog "Verified project repair for $($row.id)." }
             }
             Write-MergeStatus "Project repairs verified: $($ready.Count) of $($repairs.Count) proposed."

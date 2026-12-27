@@ -35,7 +35,15 @@ Use **P** for chats already on this machine, including imports where you skipped
 2. Review each proposed path and project. Missing project folders must be recovered separately. Check any folder rename, especially when a chat was started in an older folder. Only proceed for trusted projects.
 3. Press Enter to cancel, select one number for a trial or enter **ALL**. Confirm with **Y**. Repair parents before their side conversations.
 
-This option requires Node.js with `node:sqlite` (tested on Node 26) and a compatible Codex app server. It compares copies of the two local catalogs, matches shared user chat IDs and maps direct subfolders of `Documents\ChatGPT`. It skips archived chats, ambiguous matches and conflicting host assignments. A missing local project may be created for a recovered folder. Codex applies and verifies changes through its app server. No sidebar layout or timestamps are explicitly written. Desktop visibility still depends on the installed app. Changes are incremental. If interrupted, run a fresh preview before retrying.
+This option requires Node.js with `node:sqlite` (tested on Node 26) and a compatible Codex app server. It compares copies of the two local catalogs, matches shared user chat IDs and maps direct subfolders of `Documents\ChatGPT`. It skips archived chats, ambiguous matches and conflicting host assignments. A missing local project may be created for a recovered folder. Codex applies and verifies chat changes through its app server. The tool does not reorder existing entries, adjust chat timestamps or restore open tabs. Changes are incremental. If interrupted, run a fresh preview before retrying.
+
+### Sidebar registration
+
+Both **C** and **P** register missing local projects in desktop settings. **P** can do this even when the chats already have the right working directories. A new project is appended once. Only selected main chats receive desktop assignments. Side chats retain their parent links.
+
+Keep both apps closed. Registration requires matching, unambiguous account settings and a unique single-folder local project. Linked, conflicting or unsupported registrations are skipped. Check the preview for **add to sidebar** before confirming. A preview makes no changes.
+
+The tool verifies a private copy of the desktop settings database under `CODEX_HOME\sidebar-recovery-…\desktop.sqlite` before updating sidebar settings in one SQLite transaction. Keep this copy secure. It covers desktop settings only. Earlier chat imports and project changes can remain if registration fails. Create and verify a full host backup first. Reopen Codex to check the sidebar after completion. Desktop settings are version-dependent.
 
 Direct PowerShell use with `scripts\Repair-CodexProjects.ps1 -BackupPath '<verified backup>'` is preview-only.
 
