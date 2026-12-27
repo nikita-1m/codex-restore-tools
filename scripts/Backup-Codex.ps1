@@ -2,7 +2,7 @@
 param(
     [string]$BackupRoot,
     [string[]]$AdditionalProject = @(),
-    [switch]$ConfirmBackup
+    [hashtable]$MenuState
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,10 +55,23 @@ foreach ($source in $sources.Values) {
 
 $started = Get-Date
 $baseName = $started.ToString('yyyyMMdd-HHmm', [Globalization.CultureInfo]::InvariantCulture) + "-$env:COMPUTERNAME"
-if ($ConfirmBackup) {
+if ($MenuState) {
     . "$PSScriptRoot/Launcher-UI.ps1"
     $destination = Show-BackupPreview $sources $root.FullName $baseName
     if (!$destination) { return }
+    $MenuState.Path = $destination
+    $MenuState.Timer = [Diagnostics.Stopwatch]::StartNew()
+    $MenuState.Files = 0
+    $MenuState.Bytes = 0L
+    $MenuState.NextTick = 1000
+    $MenuState.OnTick = {
+        param($Elapsed)
+        if (![Console]::IsOutputRedirected) {
+            Write-Host ("`rElapsed time  " + $Elapsed.ToString('hh\:mm\:ss')) -NoNewline
+        }
+    }
+    $MenuState.Steps = @('Preparing backup') + @($sources.Keys | ForEach-Object { "Copying $_" }) +
+        @('Comparing copies with original files', 'Saving SHA-256 checksums to detect later changes')
     $started = Get-Date
 } else {
     $destination = Get-BackupDestination $root.FullName $baseName
@@ -74,7 +87,7 @@ $logRoot = if ($root.Name -eq 'backups' -and $root.Parent) {
 }
 [IO.Directory]::CreateDirectory($logRoot) | Out-Null
 $logPath = Join-Path $logRoot ((Split-Path $destination -Leaf) + '.log')
-Write-Host "Backup log: $logPath"
+if ($MenuState) { $MenuState.Log = $logPath } else { Write-Host "Backup log: $logPath" }
 $toolVersion = Get-BackupToolVersion
 Write-BackupLog -LogPath $logPath -Message "Codex Backup and Restore $toolVersion"
 Write-BackupLog -LogPath $logPath -Message "Backing up to $destination"
@@ -83,7 +96,13 @@ $contents = $destination
 try {
     $share = $root.FullName
     if ($root.PSDrive.DisplayRoot) { $share = $root.PSDrive.DisplayRoot }
-    if ($share.StartsWith('\\vmware-host\', [StringComparison]::OrdinalIgnoreCase)) {
+    $packed = $share.StartsWith('\\vmware-host\', [StringComparison]::OrdinalIgnoreCase)
+    if ($MenuState) {
+        if ($packed) { $MenuState.Steps += 'Packing and verifying ZIP archive' }
+        $MenuState.Steps += 'Finalizing backup'
+        Show-BackupStep $MenuState 'Preparing backup'
+    }
+    if ($packed) {
         . "$PSScriptRoot/VMware-Backup.ps1"
         $workspace = New-BackupWorkspace
         foreach ($source in $sources.Values) {
@@ -104,12 +123,14 @@ try {
 
     foreach ($entry in $sources.GetEnumerator()) {
         $target = Join-Path $contents $entry.Key
+        if ($MenuState) { Show-BackupStep $MenuState "Copying $($entry.Key)" }
         $copyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -CodexHome:($entry.Key -eq 'Codex-home') -LogPath $logPath -Status "Copying $($entry.Key)"
         if ($copyCode -ge 8) {
             throw "Robocopy failed with code $copyCode for $($entry.Value). Incomplete backup: $destination"
         }
     }
 
+    if ($MenuState) { Show-BackupStep $MenuState 'Comparing copies with original files' }
     foreach ($entry in $sources.GetEnumerator()) {
         $target = Join-Path $contents $entry.Key
         $verifyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -CodexHome:($entry.Key -eq 'Codex-home') -LogPath $logPath -Status "Verifying $($entry.Key)" -Verify
@@ -123,14 +144,18 @@ try {
 
     if (!(Get-BackupHomeFolder $contents)) { throw 'Missing session folders. Backup cannot be marked restorable.' }
     Write-BackupLog -LogPath $logPath -Message 'Saving SHA-256 checksums...'
-    Write-Host 'Saving SHA-256 checksums...'
-    $inventory = @(Get-BackupInventory $contents)
+    if ($MenuState) { Show-BackupStep $MenuState 'Saving SHA-256 checksums to detect later changes' }
+    else { Write-Host 'Saving SHA-256 checksums to detect later changes...' }
+    $inventory = @(Get-BackupInventory $contents -Stats $MenuState)
     $inventory | Set-Content -LiteralPath (Join-Path $contents 'SHA256.txt') -Encoding UTF8
     if ($workspace) {
+        if ($MenuState) { Show-BackupStep $MenuState 'Packing and verifying ZIP archive' }
         Write-VMwareBackup -Source $contents -Destination $destination -LogPath $logPath
     }
+    if ($MenuState) { Show-BackupStep $MenuState 'Finalizing backup' }
     "BACKUP VERIFIED - $destination", 'SHA256 required', "Computer: $env:COMPUTERNAME", "Started: $($started.ToString('o'))" | Set-Content -LiteralPath (Join-Path $destination 'VERIFIED.txt') -Encoding UTF8
-    Write-BackupLog -LogPath $logPath -Message "BACKUP VERIFIED - $destination"
+    try { Write-BackupLog -LogPath $logPath -Message "BACKUP VERIFIED - $destination" }
+    catch { Write-Warning "Backup verified but the final log entry could not be written to $logPath." }
 } catch {
     try {
         Write-BackupLog -LogPath $logPath -Message "BACKUP FAILED - $($_.Exception.Message)"
@@ -141,4 +166,4 @@ try {
 } finally {
     if ($workspace) { Remove-BackupWorkspace $workspace -Log { param($message) Write-BackupLog $logPath $message } }
 }
-Write-Output "BACKUP VERIFIED - $destination"
+if ($MenuState) { $MenuState.Timer.Stop() } else { Write-Output "BACKUP VERIFIED - $destination" }

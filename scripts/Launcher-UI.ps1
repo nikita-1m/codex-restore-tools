@@ -1,9 +1,9 @@
 ﻿function Show-MenuHeader {
-    param([string]$Title)
+    param([string]$Title, $Color = 'Cyan')
     if (![Console]::IsOutputRedirected) { Clear-Host }
     Write-Host "Codex Backup and Restore $(Get-BackupToolVersion)" -ForegroundColor White
     Write-Host ('─' * 60)
-    Write-Host $Title.PadLeft(30 + [int]($Title.Length / 2)) -ForegroundColor Cyan
+    Write-Host $Title.PadLeft(30 + [int]($Title.Length / 2)) -ForegroundColor $Color
     Write-Host ('─' * 60)
     Write-Host
 }
@@ -106,5 +106,70 @@ function Show-BackupPreview {
                 } elseif ($value) { $label = $value }
             }
         }
+    }
+}
+
+function Show-BackupStep {
+    param($State, $Step)
+    Show-MenuHeader 'BACKUP IN PROGRESS'
+    Write-Host (Split-Path $State.Path -Leaf) -ForegroundColor White
+    Write-Host
+    Write-Host 'Progress' -ForegroundColor Cyan
+    $index = $State.Steps.IndexOf($Step)
+    for ($i = 0; $i -lt $State.Steps.Count; $i++) {
+        $text = $State.Steps[$i]
+        if ($i -lt $index) { Write-Host "  [✓] $text" -ForegroundColor Green }
+        elseif ($i -eq $index) { Write-Host "  [>] $text" -ForegroundColor Yellow }
+        else { Write-Host "  [ ] $text" -ForegroundColor DarkGray }
+    }
+    Write-Host
+    Write-Host 'Please do not close this window.'
+    Write-Host "Elapsed time  $($State.Timer.Elapsed.ToString('hh\:mm\:ss'))"
+}
+
+function Show-BackupResult {
+    param($State, $Failure)
+    if ($Failure) {
+        Show-MenuHeader 'BACKUP FAILED' Red
+        Write-Host $Failure -ForegroundColor Red
+        Write-Host
+        if ($Failure -match 'Robocopy|Verification reported') {
+            Write-Host 'Check the log for affected paths. Check file locks and available space before retrying.' -ForegroundColor Yellow
+        }
+        if ($State.Log) {
+            Write-Host "Log: $($State.Log)"
+            Write-Host 'Retry creates a new backup. Check the log before removing incomplete files.' -ForegroundColor Yellow
+        }
+        Write-MenuItem R 'Retry from preview'
+        $keys = 'R'
+    } else {
+        Show-MenuHeader 'BACKUP SUCCESSFUL' Green
+        Write-Host 'BACKUP VERIFIED' -ForegroundColor Green
+        Write-Host 'Destination' -ForegroundColor Cyan
+        Write-Host "  $($State.Path)"
+        Write-Host
+        Write-Host 'Backup details' -ForegroundColor Cyan
+        Write-Host ('  Source files        {0:N0}' -f $State.Files)
+        Write-Host ('  Uncompressed data   {0:N2} GiB' -f ($State.Bytes / 1GB))
+        Write-Host "  Elapsed time        $($State.Timer.Elapsed.ToString('hh\:mm\:ss'))"
+        Write-Host ('─' * 60)
+        Write-MenuItem O 'Open backup folder'
+        $keys = 'O'
+    }
+    if ($State.Log -and (Test-Path -LiteralPath $State.Log)) {
+        Write-MenuItem L 'Open backup log'
+        $keys += 'L'
+    }
+    Write-MenuItem M 'Return to main menu'
+    Write-MenuItem Q 'Quit'
+    while ($true) {
+        $key = Read-MenuKey ($keys + 'MQ')
+        try {
+            switch ($key) {
+                O { Invoke-Item -LiteralPath $State.Path }
+                L { Invoke-Item -LiteralPath $State.Log }
+                default { return $key }
+            }
+        } catch { Write-Warning $_.Exception.Message }
     }
 }

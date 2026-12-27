@@ -24,7 +24,16 @@ while ($true) {
     Write-Host 'Close ChatGPT and Codex before backup, restore or merge.' -ForegroundColor Yellow
     $key = Read-MenuKey BRCPVOQ
     if ($key -eq 'B') {
-        & "$PSScriptRoot\Backup-Codex.ps1" -BackupRoot $root -ConfirmBackup
+        do {
+            $state = @{ Path = $null }
+            $failure = $null
+            try {
+                & "$PSScriptRoot\Backup-Codex.ps1" -BackupRoot $root -MenuState $state
+            } catch { $failure = $_.Exception.Message }
+            if (!$state.Path -and !$failure) { break }
+            $next = Show-BackupResult $state $failure
+            if ($next -eq 'Q') { return }
+        } while ($next -eq 'R')
         continue
     }
     if ($key -eq 'R') {

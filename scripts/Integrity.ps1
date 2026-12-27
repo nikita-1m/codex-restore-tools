@@ -1,5 +1,5 @@
 ﻿function Get-BackupInventory {
-    param([string]$Folder)
+    param([string]$Folder, [hashtable]$Stats)
 
     # Extended paths keep nested project files accessible beyond MAX_PATH.
     $prefix = if ($Folder.StartsWith('\\')) { '\\?\UNC\' + $Folder.Substring(2) } else { '\\?\' + $Folder }
@@ -24,6 +24,14 @@
                 }
                 $stream = [IO.File]::OpenRead($path)
                 try {
+                    if ($Stats -and $relative.Contains('\')) {
+                        $Stats.Files++
+                        $Stats.Bytes += $stream.Length
+                        if ($Stats.Timer.ElapsedMilliseconds -ge $Stats.NextTick) {
+                            $Stats.NextTick = $Stats.Timer.ElapsedMilliseconds + 1000
+                            & $Stats.OnTick $Stats.Timer.Elapsed
+                        }
+                    }
                     $digest = [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '')
                     "$digest  $relative"
                 } finally {
