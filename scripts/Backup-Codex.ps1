@@ -1,7 +1,8 @@
 ﻿[CmdletBinding()]
 param(
     [string]$BackupRoot,
-    [string[]]$AdditionalProject = @()
+    [string[]]$AdditionalProject = @(),
+    [switch]$ConfirmBackup
 )
 
 $ErrorActionPreference = 'Stop'
@@ -9,10 +10,6 @@ if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
     $BackupRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'backups'
 }
 . (Join-Path $PSScriptRoot 'Copy-WithProgress.ps1')
-
-if (Get-Process -Name 'ChatGPT', 'Codex' -ErrorAction SilentlyContinue) {
-    throw 'Fully exit ChatGPT and the Codex CLI, then run this script again from a separate PowerShell window.'
-}
 
 $codexRoot = if ($env:CODEX_HOME) {
     $env:CODEX_HOME
@@ -58,7 +55,17 @@ foreach ($source in $sources.Values) {
 
 $started = Get-Date
 $baseName = $started.ToString('yyyyMMdd-HHmm', [Globalization.CultureInfo]::InvariantCulture) + "-$env:COMPUTERNAME"
-$destination = Get-BackupDestination $root.FullName $baseName
+if ($ConfirmBackup) {
+    . "$PSScriptRoot/Launcher-UI.ps1"
+    $destination = Show-BackupPreview $sources $root.FullName $baseName
+    if (!$destination) { return }
+    $started = Get-Date
+} else {
+    $destination = Get-BackupDestination $root.FullName $baseName
+}
+if (Get-Process -Name 'ChatGPT', 'Codex' -ErrorAction SilentlyContinue) {
+    throw 'Fully exit ChatGPT and the Codex CLI, then run this script again from a separate PowerShell window.'
+}
 New-Item -ItemType Directory -Path $destination | Out-Null
 $logRoot = if ($root.Name -eq 'backups' -and $root.Parent) {
     Join-Path $root.Parent.FullName 'logs'
