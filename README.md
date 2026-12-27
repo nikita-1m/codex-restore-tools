@@ -2,6 +2,12 @@
 
 A Windows utility for backing up, restoring and merging local OpenAI Codex conversations and workspaces across machines and virtual environments.
 
+## Versions and updates
+
+See the [changelog](CHANGELOG.md) and [GitHub Releases](https://github.com/nikita-1m/codex-restore-tools/releases). Extract the entire release, including `VERSION` and `scripts`. Keep your existing `backups` and `logs` folders.
+
+The launcher and backup and merge logs read the tool version from [VERSION](VERSION). New backups include a checksummed `TOOL-VERSION.txt` in the backup root or inside `Backup.zip`. This label identifies the tool that created the backup. It does not determine the backup format. Older backups do not require the label.
+
 ## Why I built this
 
 I built this tool while working with virtual machines for automated testing of desktop applications. Frequently reverting VMs to earlier snapshots meant losing local Codex conversations, configurations and project files created since the snapshot.
