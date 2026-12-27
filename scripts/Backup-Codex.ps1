@@ -56,7 +56,9 @@ foreach ($source in $sources.Values) {
     }
 }
 
-$destination = Join-Path $root.FullName ('{0}-Codex-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmssfff'), $env:COMPUTERNAME)
+$started = Get-Date
+$baseName = $started.ToString('yyyyMMdd-HHmm', [Globalization.CultureInfo]::InvariantCulture) + "-$env:COMPUTERNAME"
+$destination = Get-BackupDestination $root.FullName $baseName
 New-Item -ItemType Directory -Path $destination | Out-Null
 $logRoot = if ($root.Name -eq 'backups' -and $root.Parent) {
     Join-Path $root.Parent.FullName 'logs'
@@ -120,7 +122,7 @@ try {
     if ($workspace) {
         Write-VMwareBackup -Source $contents -Destination $destination -LogPath $logPath
     }
-    "BACKUP VERIFIED - $destination", 'SHA256 required' | Set-Content -LiteralPath (Join-Path $destination 'VERIFIED.txt') -Encoding UTF8
+    "BACKUP VERIFIED - $destination", 'SHA256 required', "Computer: $env:COMPUTERNAME", "Started: $($started.ToString('o'))" | Set-Content -LiteralPath (Join-Path $destination 'VERIFIED.txt') -Encoding UTF8
     Write-BackupLog -LogPath $logPath -Message "BACKUP VERIFIED - $destination"
 } catch {
     try {

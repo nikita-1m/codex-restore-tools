@@ -1,4 +1,39 @@
-﻿$timestampedName = '^(?<stamp>\d{8}-\d{9})-Codex-.+$'
+$timestampedName = '^(?<stamp>\d{8}-(?:\d{9}(?=-Codex-)|\d{4}))-.+$'
+
+function Get-BackupDestination {
+    param($Root, $BaseName, [string]$Label)
+    $name = $BaseName
+    if ($Label) { $name += "-$Label" }
+    $path = Join-Path $Root $name
+    for ($n = 2; Test-Path -LiteralPath $path; $n++) {
+        $path = Join-Path $Root "$name-$n"
+    }
+    return $path
+}
+
+function Get-BackupStart {
+    param($Folder)
+    $date = [datetime]::MinValue
+    if ($Folder.Name -match $timestampedName) {
+        $stamp = $Matches.stamp
+        $format = if ($stamp.Length -eq 13) { 'yyyyMMdd-HHmm' } else { 'yyyyMMdd-HHmmssfff' }
+        if ([datetime]::TryParseExact($stamp, $format, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None, [ref]$date)) {
+            if ($stamp.Length -eq 13) {
+                $marker = Join-Path $Folder.FullName 'VERIFIED.txt'
+                if (Test-Path -LiteralPath $marker -PathType Leaf) {
+                    $line = Get-Content -LiteralPath $marker -TotalCount 4 | Select-Object -Index 3
+                    if ($line -match '^Started: (.+)$' -and [datetime]::TryParseExact($Matches[1], 'o',
+                        [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$date)) {
+                        return $date
+                    }
+                }
+            }
+            return $date
+        }
+    }
+    return [datetime]::MinValue
+}
 
 function Get-BackupToolVersion {
     # A missing version label must never prevent recovery from an older checkout.
@@ -15,10 +50,8 @@ function Get-BackupToolVersion {
 function Get-CodexBackupDate {
     param($Folder)
 
-    $date = [datetime]::MinValue
-    if ($Folder.Name -match $timestampedName -and [datetime]::TryParseExact(
-        $Matches.stamp, 'yyyyMMdd-HHmmssfff', [Globalization.CultureInfo]::InvariantCulture,
-        [Globalization.DateTimeStyles]::None, [ref]$date)) {
+    $date = Get-BackupStart $Folder
+    if ($date -ne [datetime]::MinValue) {
         return ('Backup started {0:yyyy-MM-dd HH:mm:ss} (local time on source PC)' -f $date)
     }
     $marker = Join-Path $Folder.FullName 'VERIFIED.txt'
@@ -120,8 +153,15 @@ function Get-RestorableBackup {
         }
         Write-Warning 'This is a manual backup without a verification marker. It may predate more recent chats.'
     }
+    $origin = $null
     if ($backup.Name -match '^\d{8}-\d{9}-Codex-(.+)$') {
         $origin = $Matches[1]
+    } elseif ($backup.Name -match $timestampedName) {
+        # Computer names and labels can both contain hyphens.
+        $line = Get-Content -LiteralPath (Join-Path $backup.FullName 'VERIFIED.txt') -TotalCount 3 | Select-Object -Index 2
+        if ($line -match '^Computer: ([\w.-]+)$') { $origin = $Matches[1] }
+    }
+    if ($origin) {
         Write-Host "Source computer: $origin"
         if ($origin -ne $env:COMPUTERNAME) {
             Write-Warning 'Different source computer. Check project locations and sign in again if prompted.'

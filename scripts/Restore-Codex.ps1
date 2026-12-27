@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$BackupRoot,
     [string]$BackupPath,
@@ -36,7 +36,7 @@ if ($ChooseBackup) {
             $_.Name -match $timestampedName -and
             (Test-Path -LiteralPath (Join-Path $_.FullName 'VERIFIED.txt') -PathType Leaf)
         } |
-        Sort-Object Name -Descending |
+        Sort-Object { Get-BackupStart $_ }, CreationTime -Descending |
         Select-Object -First 1
     if (!$latest) {
         throw 'No verified timestamped backup found. Use -BackupPath to select an existing backup explicitly.'
