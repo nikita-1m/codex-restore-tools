@@ -13,6 +13,20 @@ function Format-BackupPath {
     $Text.Replace('\\?\UNC\', '\\').Replace('\\?\', '')
 }
 
+function Get-BackupFailureMessage {
+    param([Exception]$Exception)
+    # PowerShell wraps .NET constructor and method errors. Show the underlying cause.
+    $cause = $Exception.GetBaseException()
+    $message = Format-BackupPath $cause.Message
+    if ($message -eq 'Source count changed') {
+        return 'Files or folders were added or removed during backup. Stop changes to the source folders and retry.'
+    }
+    if ($message.StartsWith('Source changed: ')) {
+        return "A source changed during backup: $($message.Substring(16))"
+    }
+    return $message
+}
+
 function Assert-BackupAppsClosed {
     if (Get-Process -Name 'ChatGPT','Codex' -ErrorAction SilentlyContinue) {
         throw 'Fully exit ChatGPT and Codex before backing up. Close both apps and retry.'

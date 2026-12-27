@@ -48,7 +48,11 @@ try {
         $linkedRoot = [Collections.Generic.Dictionary[string,string]]::new()
         $linkedRoot.Add('Codex-home',$link)
         try { $null = [CodexBackup.DirectZip]::new($linkedRoot); throw 'Skipped entire source root' }
-        catch { if ($_.Exception.GetBaseException().Message -notmatch 'linked file or directory') {throw} }
+        catch {
+            $message = Get-BackupFailureMessage $_.Exception
+            if ($message -ne "Cannot back up a linked file or directory: $link") { throw "Unexpected error: $message" }
+        }
+        if ((Format-BackupPath '\\?\UNC\host\share\file') -ne '\\host\share\file') {throw 'Bad UNC error path'}
     } finally {
         foreach ($aliasPath in $link,$outside) {
             if ([IO.Directory]::Exists($aliasPath)) { [IO.Directory]::Delete($aliasPath) }

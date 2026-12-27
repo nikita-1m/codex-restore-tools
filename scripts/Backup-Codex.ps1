@@ -94,11 +94,12 @@ try {
     try { Write-BackupLog -LogPath $logPath -Message "BACKUP VERIFIED - $destination" }
     catch { Write-Warning "Backup verified but the final log entry could not be written to $logPath." }
 } catch {
+    $reason = Get-BackupFailureMessage $_.Exception
     try {
-        Write-BackupLog -LogPath $logPath -Message "BACKUP FAILED - $($_.Exception.Message)"
+        Write-BackupLog -LogPath $logPath -Message "BACKUP FAILED - $reason"
     } catch {
         Write-Warning "Could not record the error in $logPath."
     }
-    throw
+    throw $reason
 }
 if ($MenuState) { $MenuState.Timer.Stop() } else { Write-Output "BACKUP VERIFIED - $destination" }

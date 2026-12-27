@@ -33,7 +33,7 @@ while ($true) {
             $failure = $null
             try {
                 & "$scriptsRoot\Backup-Codex.ps1" -BackupRoot $root -MenuState $state
-            } catch { $failure = $_.Exception.Message }
+            } catch { $failure = Get-BackupFailureMessage $_.Exception }
             if (!$state.Path -and !$failure) { break }
             $next = Show-BackupResult $state $failure
             if ($next -eq 'Q') { return }

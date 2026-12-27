@@ -129,12 +129,17 @@ function Show-BackupResult {
         Show-MenuHeader 'BACKUP FAILED' Red
         Write-Host $Failure -ForegroundColor Red
         Write-Host
-        if ($Failure -match 'Robocopy|Verification reported') {
-            Write-Host 'Check the log for affected paths. Check file locks and available space before retrying.' -ForegroundColor Yellow
+        if ($Failure -match 'linked file or directory|identify the directory link') {
+            Write-Host 'Check the link above. Choose the real folder for a linked source root.' -ForegroundColor Yellow
+            Write-Host 'Only nested directory junctions can be skipped automatically.' -ForegroundColor Yellow
+        } elseif ($Failure -match 'access.*denied|used by another process') {
+            Write-Host 'Close programs using the file and check your access before retrying.' -ForegroundColor Yellow
+        } elseif ($Failure -match 'A source changed') {
+            Write-Host 'Pause changes to that file or folder and retry.' -ForegroundColor Yellow
         }
         if ($State.Log) {
             Write-Host "Log: $($State.Log)"
-            Write-Host 'Retry creates a new backup. Check the log before removing incomplete files.' -ForegroundColor Yellow
+            Write-Host 'Retry starts a new backup from the preview.' -ForegroundColor Yellow
         }
         Write-MenuItem R 'Retry from preview'
         $keys = 'R'
