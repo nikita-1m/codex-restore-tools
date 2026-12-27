@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.4.0
+
 - Preview sources, estimated size, file count and available destination space before starting a backup. Add an optional label to a shorter timestamped name. Keep older backups readable.
 - Show backup steps, elapsed time, verification results and shortcuts to the folder and log. Retry from preview after a failure.
 - Use **R** to choose a backup explicitly. The shared list marks the newest entry **(latest)**. Return to the main menu or quit after an operation.
