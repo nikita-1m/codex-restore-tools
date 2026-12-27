@@ -1,133 +1,86 @@
 # Codex Backup and Restore
 
-A Windows utility for backing up, restoring and merging local OpenAI Codex conversations and workspaces across machines and virtual environments.
+Back up local Codex work before a VM rollback, restore a workspace, or bring conversations from one Windows machine to another.
 
-## Versions and updates
+[Download the latest release](https://github.com/nikita-1m/codex-restore-tools/releases/latest) · [Quick start](#quick-start) · [Changelog](CHANGELOG.md)
 
-See the [changelog](CHANGELOG.md) and [GitHub Releases](https://github.com/nikita-1m/codex-restore-tools/releases). Extract the entire release, including `VERSION` and `scripts`. Keep your existing `backups` and `logs` folders.
+I built this while automating desktop application tests. Each time I reverted a virtual machine, I lost the investigation notes, Codex chats and project changes created since the snapshot. I wanted to bring those findings back to my host PC and keep the work I’d done there too.
 
-The launcher and backup and merge logs read the tool version from [VERSION](VERSION). New backups include a checksummed `TOOL-VERSION.txt` in the backup root or inside `Backup.zip`. This label identifies the tool that created the backup. It does not determine the backup format. Older backups do not require the label.
+## What it does
 
-## Why I built this
+| Goal | Choose | What happens |
+| --- | --- | --- |
+| Save work before a rollback | **B** | Creates a timestamped backup and verifies it with SHA-256 checksums. |
+| Recover a workspace | **R** for the latest backup or **M** to choose one | Previews the destinations, verifies the staged files, then replaces the selected folders. Keeps the previous folders for recovery. |
+| Combine chats from two machines | **C** | Compares conversation histories, skips duplicates and keeps both versions when they diverge. |
+| Reconnect chats to projects | **P** | Previews working folder fixes and can restore missing sidebar projects and pins. |
 
-I built this tool while working with virtual machines for automated testing of desktop applications. Frequently reverting VMs to earlier snapshots meant losing local Codex conversations, configurations and project files created since the snapshot.
+**Merge or restore?** Choose **C** to keep working on the destination PC with chats from both machines. Choose **R** or **M** to replace entire folders with their backed-up versions. A chat merge leaves project files and sign-in settings in place.
 
-I wanted a way to preserve my work between rollbacks and transfer conversations between my VM and host machine without losing progress on either.
+## Quick start
 
-## Features
+You’ll need Windows, Windows PowerShell 5.1 and Robocopy. Chat merging also needs a compatible Codex installation.
 
-- Create timestamped backups with SHA-256 integrity verification.
-- Restore previous backups with the option to roll back changes.
-- Merge conversation histories between machines while avoiding duplicates.
-- Automatically detect Windows user directories and Codex installations.
-- Preview restore and merge operations before applying changes.
-- Resume interrupted chat imports.
+1. Download the **Source code (zip)** from the [latest release](https://github.com/nikita-1m/codex-restore-tools/releases/latest) and extract the whole folder. For a VM, put it in a shared folder that survives rollback.
+2. Close ChatGPT and Codex, including the CLI. Double-click **Codex Backup and Restore.cmd** and approve the administrator prompt using the same Windows account.
+3. Press **B**. Wait for **BACKUP VERIFIED** before reverting the VM.
+4. Press **O** in the launcher to open the `backups` folder or **V** to verify a saved backup.
 
-## Temporary files and merge logs
+The backup includes your Codex home, roaming app data and the `ChatGPT` and `Codex` folders under Documents, where present. **Keep backups private.** They can contain credentials, conversations and project files.
 
-Backup and restore skip temporary merge staging folders. A confirmed merge also cleans up abandoned staging folders containing only recognized plugin cache files. Pending imports and pre-restore snapshots are preserved. A cleanup warning after successful verification does not invalidate the result.
+## Bring VM chats back to your PC
 
-Each merge writes a timestamped log under `logs` with the selection, planned and verified chat IDs, warnings, errors and cleanup results. Logs may contain local paths and chat titles. Review them before sharing.
+Suppose you started debugging a failure on your PC, then tried a different fix in the VM. If both copies of the chat have new messages, the merger keeps both conversations. If the VM simply continued the same chat, it imports the longer version and archives the shorter one.
 
-## Project repair during and after a merge
+1. Run **B** on the VM and note the backup timestamp. Run **B** on the host too, so you have a recovery point.
+2. On the host, open the same shared launcher. Press **C** and select the **VM backup** by computer name and timestamp.
+3. Press **Enter** for the default selection. Review the chat counts, warnings and proposed project paths. Press **Y** to apply or **Enter** to cancel.
+4. Reopen Codex and check the imported chats and sidebar. Use **P** if an existing chat still points to the wrong folder.
 
-**C** previews project assignments and working directories for incoming chats by default. The same confirmation applies the merge and the listed repairs. Only verified imports are eligible, and the tool checks their mappings again after indexing. Choose **X** at the options prompt or use `-SkipProjectRepair` to import chats only. If project metadata or prerequisites are unavailable, a warning explains why the merge will proceed without repairs.
+## Technical details
 
-Use **P** for chats already on this machine, including imports where you skipped repairs or a mapping needs another look. A repair failure leaves verified chat imports in place. Check the log and preview again with **P**.
+PowerShell coordinates file copies with Robocopy and compares chat histories through the Codex app server. On VMware shared folders, the tool stages files locally and verifies a ZIP archive to avoid long-path errors. This requires temporary disk space on the guest.
 
-**C** imports chat history. It leaves the host's credentials, plugins, skills, integration settings and project files in place. Codex may update its own indexes and caches and start configured integrations when resuming chats.
+<details>
+<summary>Chat selection and merge rules</summary>
 
-1. Make a current host backup. Close Codex and ChatGPT. Choose **P** and select the same verified source backup used for the merge.
-2. Review each proposed path and project. Missing project folders must be recovered separately. Check any folder rename, especially when a chat was started in an older folder. Only proceed for trusted projects.
-3. Press Enter to cancel, select one number for a trial or enter **ALL**. Confirm with **Y**. Repair parents before their side conversations.
+The default includes main chats and side conversations with turns. Automated reviews, other subagents and empty side conversations stay in the backup. At the **C** options prompt, combine letters as needed or press **Q** to cancel.
 
-This option requires Node.js with `node:sqlite` (tested on Node 26) and a compatible Codex app server. It compares copies of the two local catalogs, matches shared user chat IDs and maps direct subfolders of `Documents\ChatGPT`. It skips archived chats, ambiguous matches and conflicting host assignments. A missing local project may be created for a recovered folder. Codex applies and verifies chat changes through its app server. The tool does not reorder existing entries, adjust chat timestamps or restore open tabs. Changes are incremental. If interrupted, run a fresh preview before retrying.
+| Key | Effect | PowerShell switch |
+| --- | --- | --- |
+| M | Main chats only | `-MainOnly` |
+| E | Include empty side conversations | `-IncludeEmptySideChats` |
+| S | Include other automated subagents | `-IncludeSubagents` |
+| G | Include Guardian reviews | `-IncludeGuardianReviews` |
+| N | Leave new projects unpinned | `-SkipPinRestore` |
+| X | Skip project repair | `-SkipProjectRepair` |
 
-### Sidebar and pins
+**M** and **E** are mutually exclusive. Use **ESG** to include every category.
 
-Both **C** and **P** register missing local projects in desktop settings. **P** can do this even when the chats already have the right working directories. A new project is appended once and pinned if both source pin lists agree. **C** accepts **N** to omit pins. **P** prompts when pins are proposed. Both scripts accept `-SkipPinRestore`. Existing projects keep their pin state, including manual unpins. Only selected main chats receive desktop assignments. Side chats retain their parent links.
+A missing main chat is imported. An identical or longer local history is kept. Side conversations retain their IDs and parent links. The merger checks the history at the fork and flags missing ancestors, mismatched histories or unverifiable turns for review.
 
-Keep both apps closed. Registration requires matching, unambiguous account settings and a unique single-folder local project. Linked, conflicting or unsupported registrations are skipped. Check the preview for **add to sidebar** and **restore project pin** before confirming. A preview makes no changes.
+Compressed chats require Node.js with Zstandard support (Node 24 or newer). Codex may start configured integrations when resuming chats.
 
-The tool verifies a private copy of the desktop settings database under `CODEX_HOME\sidebar-recovery-…\desktop.sqlite` before updating sidebar settings in one SQLite transaction. Keep this copy secure. It covers desktop settings only. Earlier chat imports and project changes can remain if registration fails. Create and verify a full host backup first. Reopen Codex to check the sidebar after completion. Desktop settings are version-dependent.
+</details>
 
-Direct PowerShell use with `scripts\Repair-CodexProjects.ps1 -BackupPath '<verified backup>'` is preview-only.
+<details>
+<summary>Project repair, sidebar recovery and pins</summary>
 
-## Getting started
+**C** previews repairs for incoming chats and applies them after import verification. **P** handles existing chats. Close both apps, back up the destination and select the same verified source backup. Review the proposed paths, select one number or **ALL**, then confirm with **Y**. Repair parents before side conversations.
 
-Download or clone the repository and double-click `Codex Backup and Restore.cmd`. The menu requests administrator access through Windows UAC automatically. Approve it with the same Windows account. Canceling the prompt or switching accounts stops the launcher. The `/preview` shortcut and direct PowerShell scripts run with your current permissions.
+Repair maps direct subfolders of `Documents\ChatGPT`. Recover missing project files separately. The tool skips ambiguous assignments and can register missing local projects while preserving existing sidebar order and manual unpins. Decline the pin prompt in **P** or use **N** in **C** to leave new projects unpinned.
 
-Requires Windows PowerShell 5.1 and Robocopy, both included with modern Windows installations. Chat merging also requires a compatible Codex installation.
+Repair requires Node.js with `node:sqlite` (tested on Node 26) and a compatible Codex app server. Sidebar registration requires matching account settings. The tool verifies a private recovery copy under `CODEX_HOME\sidebar-recovery-…\desktop.sqlite` before updating settings in a SQLite transaction. If registration fails, earlier imports and project changes can remain. Review the log and run **P** again.
 
-| Option | Action |
-|---|---|
-| **B** | Create and verify a backup |
-| **R** | Restore the latest verified backup |
-| **M** | Manually select a backup to restore |
-| **C** | Merge conversations and repair projects for new chats |
-| **P** | Preview and repair projects for already merged chats |
-| **V** | Verify an existing backup |
-| **O** | Open the backups folder |
-| **Q** | Quit |
+</details>
 
-Close ChatGPT and Codex before performing a backup, restore or merge.
+<details>
+<summary>Recovery, logs and updates</summary>
 
-Backups are stored in the `backups/` subfolder, which is excluded from Git. When working with VMs, keep the tool in a shared folder that survives snapshot rollbacks.
+- **Interrupted merge:** Select the same backup again to retry unfinished imports. Keep the source backup and pending import files until verification succeeds.
+- **Full restore:** Previous folders are saved beside their replacements with `.before-codex-restore-` in their names. On another machine, check project paths and sign in again if prompted.
+- **Logs:** Backup and merge logs in `logs\` record the tool version, progress and errors. Review paths and chat titles before sharing logs.
+- **Updates:** Extract the entire release, including `VERSION` and `scripts\`. Keep your existing `backups\` and `logs\` folders. Older backups need no conversion.
+- **Compatibility:** Cross-machine merging is still being tested. Codex versions can differ in how they store chats and desktop settings.
 
-## What gets backed up?
-
-- Codex home directory (`.codex`), including conversations, settings, skills and memories
-- Codex roaming application data
-- `Documents/ChatGPT`
-- `Documents/Codex`
-- Additional project directories specified through PowerShell
-
-## Merging conversations across machines
-
-For example, to transfer conversations from a VM to your host machine:
-
-1. Place the tool in a shared folder accessible from both machines.
-2. Create a backup on the VM using **B**.
-3. Open the launcher on the host machine and select **C**.
-4. Choose the VM backup. Press **Enter** for main chats and side conversations with turns, with project repair enabled, or select the options below.
-5. Review the proposed changes and any warnings. Press **Y** to apply or **Enter** to cancel.
-
-| Option | Effect | PowerShell switch |
-|---|---|---|
-| **M** | Omit all side conversations | `-MainOnly` |
-| **E** | Include empty side conversations | `-IncludeEmptySideChats` |
-| **S** | Include other automated subagents | `-IncludeSubagents` |
-| **G** | Include Guardian reviews | `-IncludeGuardianReviews` |
-| **N** | Leave new projects unpinned | `-SkipPinRestore` |
-| **X** | Skip project and working directory repair | `-SkipProjectRepair` |
-
-Combine letters as needed, for example **ESG** to include every category. **M** and **E** are mutually exclusive. **Q** cancels. Excluded chats stay in the backup.
-
-Side conversations keep their original IDs and parent links. The merger checks the exact history inherited at each fork. Changes after the fork are allowed. If an ancestor is missing, its inherited history differs, or the local side conversation lacks turns from the backup, the merger warns and leaves both copies in place. The version rules below apply to main chats.
-
-The same process works in reverse.
-
-| Conversation history | Merge behaviour |
-|---|---|
-| Missing locally | Imported |
-| Identical on both machines | Skipped |
-| Local version contains additional messages | Local version retained |
-| Backup contains additional messages | Longer version imported and shorter version archived |
-| Both versions have diverged | Both versions preserved |
-
-Chat merging is performed manually. Referenced project files and machine-specific paths may need to be configured separately.
-
-## How it works
-
-The tool uses PowerShell and Robocopy to copy and verify files. Full restores are staged and verified before replacing existing directories, with previous copies retained for recovery.
-
-Chat merging uses the Codex app server to compare conversation histories and determine which versions to keep. Conversations that cannot be reliably compared are flagged for review.
-
-## Limitations
-
-- Currently supports Windows only.
-- Cross-machine merging is still undergoing testing.
-- Restoring onto another machine may require signing in again and updating project paths.
-- Compatibility may vary between Codex versions.
-
-> **Note:** Backups may contain authentication credentials, private conversations and project files. Keep them in a secure location.
+</details>

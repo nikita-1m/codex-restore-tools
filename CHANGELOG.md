@@ -4,21 +4,21 @@
 
 ## v0.3.0
 
-- Preview and repair working folders and project assignments during merge or separately with **P**.
-- Register missing desktop projects and optionally restore pins, with a verified settings recovery copy and transactional rollback.
-- Record merge decisions and cleanup warnings. Clean up read-only staging files and exclude temporary merge folders from backups and restores.
-- Check the account during administrator elevation and close the original launcher after handoff.
-- Use a consistent Node.js executable when expanding compressed chats.
-- Show the tool version in the launcher and record it in new backups and backup and merge logs.
+- Preview and fix project assignments and working folders during a chat merge with **C**. Use **P** for chats already on your PC.
+- Add missing projects to the sidebar and optionally restore their pins. Verify a recovery copy of desktop settings and undo sidebar changes if the update fails.
+- Log merge decisions and cleanup warnings. Remove read-only staging files and skip temporary merge folders during backup and restore.
+- Check that the same Windows account approves the administrator prompt. Close the original launcher window once the new one opens.
+- Use the same Node.js installation throughout the merge to decompress chats.
+- Show the tool version in the launcher and include it in new backups, backup logs and merge logs.
 
-See the [v0.3.0 release notes](releases/v0.3.0.md) for usage and limitations.
+See the [v0.3.0 release notes](releases/v0.3.0.md) for setup and examples.
 
 ## v0.2.0
 
-- Pack VMware backups into verified ZIP files to handle long paths and add detailed backup logs.
-- Find the bundled Codex CLI, read compressed chats and preserve side conversations and inherited context.
-- Add merge filters, identify damaged chats by title and fix retries for multi-file imports.
+- Pack VMware backups into verified ZIP files to handle long paths. Add detailed backup logs.
+- Find the CLI bundled with Codex, read compressed chats and preserve the history side conversations inherit from their parent chats.
+- Add chat filters to the merge preview, identify damaged chats by title and fix retries for chats stored across multiple files.
 
 ## v0.1.0
 
-- Create and verify local backups, preview and restore selected folders, and merge conversation histories across machines.
+- Create and verify local backups, preview and restore selected folders, and merge chat histories across machines.
