@@ -37,7 +37,8 @@ function Get-BackupStart {
 
 function Get-BackupToolVersion {
     # A missing version label must never prevent recovery from an older checkout.
-    $file = Join-Path (Split-Path $PSScriptRoot -Parent) 'VERSION'
+    $scriptsRoot = Split-Path $PSScriptRoot -Parent
+    $file = Join-Path (Split-Path $scriptsRoot -Parent) 'VERSION'
     try {
         $number = [IO.File]::ReadAllText($file).Trim()
         if ($number -match '^[0-9]+\.[0-9]+\.[0-9]+$') { return "v$number" }

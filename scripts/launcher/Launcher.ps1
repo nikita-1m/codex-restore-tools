@@ -1,9 +1,11 @@
 param([string]$Mode)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'Backup-Catalog.ps1')
-$root = Join-Path (Split-Path $PSScriptRoot -Parent) 'backups'
+$scriptsRoot = Split-Path $PSScriptRoot -Parent
+$repoRoot = Split-Path $scriptsRoot -Parent
+. "$scriptsRoot/backup/Backup-Catalog.ps1"
+$root = Join-Path $repoRoot 'backups'
 if ($Mode -eq '/preview') {
-    & "$PSScriptRoot\Restore-Codex.ps1" -BackupRoot $root
+    & "$scriptsRoot\Restore-Codex.ps1" -BackupRoot $root
     return
 }
 [IO.Directory]::CreateDirectory($root) | Out-Null
@@ -28,7 +30,7 @@ while ($true) {
             $state = @{ Path = $null }
             $failure = $null
             try {
-                & "$PSScriptRoot\Backup-Codex.ps1" -BackupRoot $root -MenuState $state
+                & "$scriptsRoot\Backup-Codex.ps1" -BackupRoot $root -MenuState $state
             } catch { $failure = $_.Exception.Message }
             if (!$state.Path -and !$failure) { break }
             $next = Show-BackupResult $state $failure
@@ -44,10 +46,10 @@ while ($true) {
     $titles = @{ R='RESTORE BACKUP'; C='MERGE CHATS'; P='REPAIR PROJECTS'; V='VERIFY BACKUP' }
     Show-MenuHeader $titles[$key]
     switch ($key) {
-        R { & "$PSScriptRoot\Restore-Codex.ps1" -BackupRoot $root -ChooseBackup }
-        C { & "$PSScriptRoot\Merge-CodexChats.ps1" -BackupRoot $root }
-        P { & "$PSScriptRoot\Repair-CodexProjects.ps1" -BackupRoot $root }
-        V { & "$PSScriptRoot\Verify-Codex.ps1" -BackupRoot $root }
+        R { & "$scriptsRoot\Restore-Codex.ps1" -BackupRoot $root -ChooseBackup }
+        C { & "$scriptsRoot\Merge-CodexChats.ps1" -BackupRoot $root }
+        P { & "$scriptsRoot\Repair-CodexProjects.ps1" -BackupRoot $root }
+        V { & "$scriptsRoot\Verify-Codex.ps1" -BackupRoot $root }
     }
     Write-Host
     Write-MenuItem M 'Return to main menu'

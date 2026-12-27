@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
     $BackupRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'backups'
 }
-. (Join-Path $PSScriptRoot 'Copy-WithProgress.ps1')
+. (Join-Path $PSScriptRoot 'shared/Copy-WithProgress.ps1')
 
 $codexRoot = if ($env:CODEX_HOME) {
     $env:CODEX_HOME
@@ -32,8 +32,8 @@ for ($index = 0; $index -lt $AdditionalProject.Count; $index++) {
     $sources.Add("Additional-projects\$($index + 1)", $AdditionalProject[$index])
 }
 
-. "$PSScriptRoot/Integrity.ps1"
-. "$PSScriptRoot/Backup-Catalog.ps1"
+. "$PSScriptRoot/backup/Integrity.ps1"
+. "$PSScriptRoot/backup/Backup-Catalog.ps1"
 if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
     [IO.Directory]::CreateDirectory($BackupRoot) | Out-Null
 }
@@ -56,7 +56,7 @@ foreach ($source in $sources.Values) {
 $started = Get-Date
 $baseName = $started.ToString('yyyyMMdd-HHmm', [Globalization.CultureInfo]::InvariantCulture) + "-$env:COMPUTERNAME"
 if ($MenuState) {
-    . "$PSScriptRoot/Launcher-UI.ps1"
+    . "$PSScriptRoot/launcher/Launcher-UI.ps1"
     $destination = Show-BackupPreview $sources $root.FullName $baseName
     if (!$destination) { return }
     $MenuState.Path = $destination
@@ -103,7 +103,7 @@ try {
         Show-BackupStep $MenuState 'Preparing backup'
     }
     if ($packed) {
-        . "$PSScriptRoot/VMware-Backup.ps1"
+        . "$PSScriptRoot/backup/VMware-Backup.ps1"
         $workspace = New-BackupWorkspace
         foreach ($source in $sources.Values) {
             $prefix = (Get-Item -LiteralPath $source -Force).FullName.TrimEnd('\') + '\'

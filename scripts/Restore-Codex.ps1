@@ -12,8 +12,8 @@ $ErrorActionPreference = 'Stop'
 if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
     $BackupRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'backups'
 }
-. (Join-Path $PSScriptRoot 'Copy-WithProgress.ps1')
-. (Join-Path $PSScriptRoot 'Backup-Catalog.ps1')
+. (Join-Path $PSScriptRoot 'shared/Copy-WithProgress.ps1')
+. (Join-Path $PSScriptRoot 'backup/Backup-Catalog.ps1')
 
 function Assert-AppClosed {
     if (Get-Process -Name 'ChatGPT', 'Codex' -ErrorAction SilentlyContinue) {
@@ -52,7 +52,7 @@ $workspace = $null
 $contents = $backup.FullName
 try {
     if ($selectedBackup.Packed) {
-        . "$PSScriptRoot/VMware-Backup.ps1"
+        . "$PSScriptRoot/backup/VMware-Backup.ps1"
         Test-BackupInventory $backup.FullName
         $workspace = New-BackupWorkspace
         $contents = Expand-VMwareBackup $backup.FullName $workspace
@@ -154,7 +154,7 @@ try {
     }
 
     Assert-AppClosed
-    . "$PSScriptRoot/Integrity.ps1"
+    . "$PSScriptRoot/backup/Integrity.ps1"
     if (!$selectedBackup.Packed) { Test-BackupInventory $backup.FullName }
     Write-Host 'Starting restore. Staging and verification progress will appear below.'
     foreach ($item in $plan) {

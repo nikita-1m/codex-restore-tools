@@ -7,8 +7,8 @@ $ErrorActionPreference = 'Stop'
 if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
     $BackupRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'backups'
 }
-. "$PSScriptRoot\Backup-Catalog.ps1"
-. "$PSScriptRoot\Integrity.ps1"
+. "$PSScriptRoot\backup\Backup-Catalog.ps1"
+. "$PSScriptRoot\backup\Integrity.ps1"
 if (!$BackupPath) { $BackupPath = Select-CodexBackup -Root $BackupRoot }
 if (!$BackupPath) { return }
 $selected = Get-RestorableBackup -Path $BackupPath

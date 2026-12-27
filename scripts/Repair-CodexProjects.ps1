@@ -2,11 +2,11 @@
 param([string]$BackupRoot, [string]$BackupPath, [switch]$SkipPinRestore)
 
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot/Backup-Catalog.ps1"
-. "$PSScriptRoot/VMware-Backup.ps1"
-. "$PSScriptRoot/Codex-ChatIndex.ps1"
+. "$PSScriptRoot/backup/Backup-Catalog.ps1"
+. "$PSScriptRoot/backup/VMware-Backup.ps1"
+. "$PSScriptRoot/chats/Codex-ChatIndex.ps1"
 
-. "$PSScriptRoot/Project-Repair.ps1"
+. "$PSScriptRoot/projects/Project-Repair.ps1"
 
 $interactive = !$BackupPath
 if ($interactive) {

@@ -15,13 +15,13 @@ $ErrorActionPreference = 'Stop'
 if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
     $BackupRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'backups'
 }
-. (Join-Path $PSScriptRoot 'Backup-Catalog.ps1')
-. (Join-Path $PSScriptRoot 'Codex-ChatIndex.ps1')
-. (Join-Path $PSScriptRoot 'Codex-ChatVersions.ps1')
+. (Join-Path $PSScriptRoot 'backup/Backup-Catalog.ps1')
+. (Join-Path $PSScriptRoot 'chats/Codex-ChatIndex.ps1')
+. (Join-Path $PSScriptRoot 'chats/Codex-ChatVersions.ps1')
 
-. "$PSScriptRoot/Operation-Cleanup.ps1"
+. "$PSScriptRoot/shared/Operation-Cleanup.ps1"
 
-. "$PSScriptRoot/Project-Repair.ps1"
+. "$PSScriptRoot/projects/Project-Repair.ps1"
 
 function Get-CodexChatFiles {
     param([string]$Root)
@@ -320,7 +320,7 @@ if ($options.MainOnly -and $options.IncludeEmptySideChats) {
 }
 Write-MergeLog "Checking $BackupPath. MainOnly=$($options.MainOnly) EmptySide=$($options.IncludeEmptySideChats) Subagents=$($options.IncludeSubagents) Guardian=$($options.IncludeGuardianReviews)"
 $selected = Get-RestorableBackup -Path $BackupPath
-. "$PSScriptRoot/Integrity.ps1"
+. "$PSScriptRoot/backup/Integrity.ps1"
 Test-BackupInventory $selected.Folder.FullName
 $source = Join-Path $selected.Folder.FullName $selected.HomeFolder
 $configuredRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
@@ -343,7 +343,7 @@ $index = $null
 $workspace = $null
 try {
     if ($selected.Packed) {
-        . "$PSScriptRoot/VMware-Backup.ps1"
+        . "$PSScriptRoot/backup/VMware-Backup.ps1"
         $workspace = New-BackupWorkspace
         $contents = Expand-VMwareBackup $selected.Folder.FullName $workspace
         $source = Join-Path $contents $selected.HomeFolder

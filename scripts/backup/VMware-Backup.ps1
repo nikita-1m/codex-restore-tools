@@ -1,7 +1,7 @@
 ﻿# VMware Shared Folders can reject long paths even with the extended UNC prefix.
 # Keep the directory tree on a local volume and publish a single checked ZIP.
 . "$PSScriptRoot/Integrity.ps1"
-. "$PSScriptRoot/Operation-Cleanup.ps1"
+. "$PSScriptRoot/../shared/Operation-Cleanup.ps1"
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
