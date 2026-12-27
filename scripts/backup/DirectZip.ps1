@@ -136,6 +136,18 @@ function Write-DirectBackup {
         $outer | Set-Content -LiteralPath "$payload\SHA256.txt" -Encoding UTF8
         if ($ConversionSource) {
             [IO.File]::Copy("$meta\VERIFIED.txt", "$payload\VERIFIED.txt")
+            $check = New-BackupWorkspace
+            try {
+                Test-BackupInventory $payload
+                $unpacked = Expand-VMwareBackup $payload $check
+                $before = [IO.File]::ReadAllLines("$meta\SHA256.txt")
+                $after = [IO.File]::ReadAllLines("$unpacked\SHA256.txt")
+                [Array]::Sort($before,[StringComparer]::Ordinal)
+                [Array]::Sort($after,[StringComparer]::Ordinal)
+                if (Compare-Object $before $after -CaseSensitive -SyncWindow 0) {
+                    throw 'Extracted archive differs from original inventory.'
+                }
+            } finally { Remove-BackupWorkspace $check }
         } else {
             "BACKUP VERIFIED - $Destination", 'SHA256 required', "Computer: $env:COMPUTERNAME", "Started: $($Started.ToString('o'))" |
                 Set-Content -LiteralPath "$payload\VERIFIED.txt" -Encoding UTF8
