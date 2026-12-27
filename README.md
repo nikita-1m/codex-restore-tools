@@ -10,7 +10,7 @@ I built this while automating desktop application tests. Each time I reverted a 
 
 | Goal | Choose | What happens |
 | --- | --- | --- |
-| Save work before a rollback | **B** | Previews the backup, compares the copy with its sources and saves SHA-256 checksums for later verification. |
+| Save work before a rollback | **B** | Previews the sources, writes a ZIP and checks each archived file before publishing it. |
 | Recover a workspace | **R** to choose a backup (newest marked **(latest)**) | Previews the destinations, verifies the staged files, then replaces the selected folders. Keeps the previous folders for recovery. |
 | Combine chats from two machines | **C** | Compares conversation histories, skips duplicates and keeps both versions when they diverge. |
 | Reconnect chats to projects | **P** | Previews working folder fixes and can restore missing sidebar projects and pins. |
@@ -19,6 +19,8 @@ I built this while automating desktop application tests. Each time I reverted a 
 
 ## Quick start
 
+The direct ZIP workflow below is on the v0.5.0 development branch. The [v0.4.0 release](https://github.com/nikita-1m/codex-restore-tools/releases/tag/v0.4.0) still produces folders on the host.
+
 You’ll need Windows, Windows PowerShell 5.1 and Robocopy. Chat merging also needs a compatible Codex installation.
 
 1. Download the **Source code (zip)** from the [latest release](https://github.com/nikita-1m/codex-restore-tools/releases/latest) and extract the whole folder. For a VM, put it in a shared folder that survives rollback.
@@ -26,7 +28,7 @@ You’ll need Windows, Windows PowerShell 5.1 and Robocopy. Chat merging also ne
 3. Press **B** to review the source folders, destination, estimated size and free space. Press **N** to add a label, **M** to go back or **B** to start. Wait for **BACKUP VERIFIED** before reverting the VM.
 4. On success, press **O** to open this backup or **L** to inspect its log. Press **M** for the main menu, where **V** verifies a saved backup, or **Q** to quit.
 
-Backup names include the date, time and computer name, for example `20261227-1530-W11COOP18-Before VM rollback`. At the rename prompt, Enter keeps the current name and `-` removes the label. A duplicate gets a suffix such as `-2`. The size estimate covers uncompressed source files. A VMware ZIP can differ in size and needs local staging space.
+Backup names include the date, time and computer name, for example `20261227-1530-W11COOP18-Before VM rollback`. At the rename prompt, Enter keeps the current name and `-` removes the label. A duplicate gets a suffix such as `-2`. The size estimate covers uncompressed source files. The local ZIP and the destination copy coexist during verification. If both use the same drive, allow space for two copies of the archive.
 
 The backup includes your Codex home, roaming app data and the `ChatGPT` and `Codex` folders under Documents, where present. **Keep backups private.** They can contain credentials, conversations and project files.
 
@@ -41,7 +43,7 @@ Suppose you started debugging a failure on your PC, then tried a different fix i
 
 ## Technical details
 
-PowerShell coordinates file copies with Robocopy and compares chat histories through the Codex app server. On VMware shared folders, the tool stages files locally and verifies a ZIP archive to avoid long-path errors. This requires temporary disk space on the guest.
+PowerShell coordinates file copies with Robocopy and compares chat histories through the Codex app server. Windows PowerShell compiles the included DirectZip.cs helper at runtime. Hosts and guests both create a local ZIP before copying it to the destination. Restore and merge need enough temporary space for the archive and extracted files.
 
 <details>
 <summary>Chat selection and merge rules</summary>
@@ -86,3 +88,19 @@ Repair requires Node.js with `node:sqlite` (tested on Node 26) and a compatible 
 - **Compatibility:** Cross-machine merging is still being tested. Codex versions can differ in how they store chats and desktop settings.
 
 </details>
+
+## ZIP backups and recovery
+
+Keep ChatGPT and Codex closed until **BACKUP VERIFIED** appears. The tool hashes each file as it writes the archive, reopens the ZIP to verify its contents, then checks the destination copy. It compares source paths, sizes, timestamps and attributes again before publishing. Changes that preserve all these properties can go undetected. Linked files and directories cause a backup error.
+
+After an interruption, the launcher offers to remove inactive staging folders. Keep any folder you are unsure about. Free space or reconnect the share as needed and retry from the preview. Existing verified backups are never overwritten by a new backup.
+
+### Optional conversion
+
+Older folder backups remain readable. If a VM cannot open long paths in a host backup, run this command on the host from the tool directory. Replace the example with a verified folder that has a SHA-256 inventory. Allow temporary space for extraction as well as the ZIP copies.
+
+```powershell
+.\scripts\Convert-FolderBackup.ps1 -BackupPath '.\backups\20261227-1530-PC'
+```
+
+Conversion verifies the source and compares the extracted archive with its inventory. Press Enter to leave the original in place and save the new backup under `backups\converted\`. Type `INSTALL` to use the ZIP under the original name and move the folder to `backups\originals\`. Press Enter at the next prompt to keep that folder. Only `DELETE ORIGINAL` permanently removes it.

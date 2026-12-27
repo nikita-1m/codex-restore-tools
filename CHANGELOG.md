@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Write ZIP backups directly on hosts and guests. Check source changes, archived contents and the published copy before marking success.
+- Show uncompressed size and space warnings. Offer to clean up interrupted ZIP staging folders and retry from the beginning.
+- Add an optional verified folder-to-ZIP conversion script. Keep older backups readable.
+
 ## v0.4.0
 
 - Preview sources, estimated size, file count and available destination space before starting a backup. Add an optional label to a shorter timestamped name. Keep older backups readable.
