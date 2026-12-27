@@ -1,6 +1,7 @@
 ﻿param([string]$Mode)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Backup-Catalog.ps1')
+Write-Host "Codex Backup and Restore $(Get-BackupToolVersion)"
 $root = Join-Path (Split-Path $PSScriptRoot -Parent) 'backups'
 if ($Mode -eq '/preview') {
     & "$PSScriptRoot\Restore-Codex.ps1" -BackupRoot $root

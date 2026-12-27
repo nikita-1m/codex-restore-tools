@@ -66,6 +66,8 @@ $logRoot = if ($root.Name -eq 'backups' -and $root.Parent) {
 [IO.Directory]::CreateDirectory($logRoot) | Out-Null
 $logPath = Join-Path $logRoot ((Split-Path $destination -Leaf) + '.log')
 Write-Host "Backup log: $logPath"
+$toolVersion = Get-BackupToolVersion
+Write-BackupLog -LogPath $logPath -Message "Codex Backup and Restore $toolVersion"
 Write-BackupLog -LogPath $logPath -Message "Backing up to $destination"
 $workspace = $null
 $contents = $destination
@@ -84,6 +86,7 @@ try {
         $contents = $workspace
         Write-BackupLog $logPath "VMware shared folder detected. Staging locally in $workspace"
     }
+    $toolVersion | Set-Content -LiteralPath (Join-Path $contents 'TOOL-VERSION.txt') -Encoding ASCII
     $manifest = foreach ($entry in $sources.GetEnumerator()) {
         "$($entry.Key) -> $($entry.Value)"
     }

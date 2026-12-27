@@ -288,7 +288,7 @@ $logRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'logs'
 try {
     [void][IO.Directory]::CreateDirectory($logRoot)
     $script:mergeLog = Join-Path $logRoot ("{0:yyyyMMdd-HHmmssfff}-Merge-{1}.log" -f (Get-Date), $PID)
-    Write-MergeLog 'Starting chat merge'
+    Write-MergeLog "Starting chat merge with Codex Backup and Restore $(Get-BackupToolVersion)"
     if ($script:mergeLog) { Write-Host "Merge log: $script:mergeLog" }
 } catch {
     Write-Warning "Could not initialize merge logging. $($_.Exception.Message)"

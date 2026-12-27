@@ -1,5 +1,17 @@
 ﻿$timestampedName = '^(?<stamp>\d{8}-\d{9})-Codex-.+$'
 
+function Get-BackupToolVersion {
+    # A missing version label must never prevent recovery from an older checkout.
+    $file = Join-Path (Split-Path $PSScriptRoot -Parent) 'VERSION'
+    try {
+        $number = [IO.File]::ReadAllText($file).Trim()
+        if ($number -match '^[0-9]+\.[0-9]+\.[0-9]+$') { return "v$number" }
+    } catch {
+        # Standalone script copies may omit VERSION.
+    }
+    return 'unknown'
+}
+
 function Get-CodexBackupDate {
     param($Folder)
 
