@@ -63,23 +63,20 @@ if ($MenuState) {
     $MenuState.Timer = [Diagnostics.Stopwatch]::StartNew()
     $MenuState.Files = 0
     $MenuState.Bytes = 0L
-    $MenuState.NextTick = 1000
     $MenuState.OnTick = {
         param($Elapsed)
         if (![Console]::IsOutputRedirected) {
             Write-Host ("`rElapsed time  " + $Elapsed.ToString('hh\:mm\:ss')) -NoNewline
         }
     }
-    $MenuState.Steps = @('Preparing backup') + @($sources.Keys | ForEach-Object { "Copying $_" }) +
-        @('Comparing copies with original files', 'Saving SHA-256 checksums to detect later changes')
+    $MenuState.Steps = @('Preparing backup','Compressing files and saving SHA-256 checksums',
+        'Checking each archived file against its checksum','Copying and verifying the completed ZIP')
     $started = Get-Date
 } else {
     $destination = Get-BackupDestination $root.FullName $baseName
 }
-if (Get-Process -Name 'ChatGPT', 'Codex' -ErrorAction SilentlyContinue) {
-    throw 'Fully exit ChatGPT and the Codex CLI, then run this script again from a separate PowerShell window.'
-}
-New-Item -ItemType Directory -Path $destination | Out-Null
+. "$PSScriptRoot/backup/DirectZip.ps1"
+Assert-BackupAppsClosed
 $logRoot = if ($root.Name -eq 'backups' -and $root.Parent) {
     Join-Path $root.Parent.FullName 'logs'
 } else {
@@ -91,69 +88,9 @@ if ($MenuState) { $MenuState.Log = $logPath } else { Write-Host "Backup log: $lo
 $toolVersion = Get-BackupToolVersion
 Write-BackupLog -LogPath $logPath -Message "Codex Backup and Restore $toolVersion"
 Write-BackupLog -LogPath $logPath -Message "Backing up to $destination"
-$workspace = $null
-$contents = $destination
 try {
-    $share = $root.FullName
-    if ($root.PSDrive.DisplayRoot) { $share = $root.PSDrive.DisplayRoot }
-    $packed = $share.StartsWith('\\vmware-host\', [StringComparison]::OrdinalIgnoreCase)
-    if ($MenuState) {
-        if ($packed) { $MenuState.Steps += 'Packing and verifying ZIP archive' }
-        $MenuState.Steps += 'Finalizing backup'
-        Show-BackupStep $MenuState 'Preparing backup'
-    }
-    if ($packed) {
-        . "$PSScriptRoot/backup/VMware-Backup.ps1"
-        $workspace = New-BackupWorkspace
-        foreach ($source in $sources.Values) {
-            $prefix = (Get-Item -LiteralPath $source -Force).FullName.TrimEnd('\') + '\'
-            if ($workspace.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-                throw "Temporary staging is inside a source folder: $source"
-            }
-        }
-        $contents = $workspace
-        Write-BackupLog $logPath "VMware shared folder detected. Staging locally in $workspace"
-    }
-    $toolVersion | Set-Content -LiteralPath (Join-Path $contents 'TOOL-VERSION.txt') -Encoding ASCII
-    $manifest = foreach ($entry in $sources.GetEnumerator()) {
-        "$($entry.Key) -> $($entry.Value)"
-    }
-    $manifest | Set-Content -LiteralPath (Join-Path $contents 'SOURCE-PATHS.txt') -Encoding UTF8
-    Write-Host "Backing up to $destination"
-
-    foreach ($entry in $sources.GetEnumerator()) {
-        $target = Join-Path $contents $entry.Key
-        if ($MenuState) { Show-BackupStep $MenuState "Copying $($entry.Key)" }
-        $copyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -CodexHome:($entry.Key -eq 'Codex-home') -LogPath $logPath -Status "Copying $($entry.Key)"
-        if ($copyCode -ge 8) {
-            throw "Robocopy failed with code $copyCode for $($entry.Value). Incomplete backup: $destination"
-        }
-    }
-
-    if ($MenuState) { Show-BackupStep $MenuState 'Comparing copies with original files' }
-    foreach ($entry in $sources.GetEnumerator()) {
-        $target = Join-Path $contents $entry.Key
-        $verifyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -CodexHome:($entry.Key -eq 'Codex-home') -LogPath $logPath -Status "Verifying $($entry.Key)" -Verify
-        if ($verifyCode -ne 0) {
-            throw "Verification reported code $verifyCode for $($entry.Value). Backup requires review: $destination"
-        }
-    }
-    if (Get-Process -Name 'ChatGPT', 'Codex' -ErrorAction SilentlyContinue) {
-        throw "ChatGPT or Codex reopened during the backup. Close it and rerun. Backup requires review: $destination"
-    }
-
-    if (!(Get-BackupHomeFolder $contents)) { throw 'Missing session folders. Backup cannot be marked restorable.' }
-    Write-BackupLog -LogPath $logPath -Message 'Saving SHA-256 checksums...'
-    if ($MenuState) { Show-BackupStep $MenuState 'Saving SHA-256 checksums to detect later changes' }
-    else { Write-Host 'Saving SHA-256 checksums to detect later changes...' }
-    $inventory = @(Get-BackupInventory $contents -Stats $MenuState)
-    $inventory | Set-Content -LiteralPath (Join-Path $contents 'SHA256.txt') -Encoding UTF8
-    if ($workspace) {
-        if ($MenuState) { Show-BackupStep $MenuState 'Packing and verifying ZIP archive' }
-        Write-VMwareBackup -Source $contents -Destination $destination -LogPath $logPath
-    }
-    if ($MenuState) { Show-BackupStep $MenuState 'Finalizing backup' }
-    "BACKUP VERIFIED - $destination", 'SHA256 required', "Computer: $env:COMPUTERNAME", "Started: $($started.ToString('o'))" | Set-Content -LiteralPath (Join-Path $destination 'VERIFIED.txt') -Encoding UTF8
+    if ($MenuState) { Show-BackupStep $MenuState 'Preparing backup' }
+    Write-DirectBackup -Sources $sources -Destination $destination -LogPath $logPath -MenuState $MenuState -Started $started
     try { Write-BackupLog -LogPath $logPath -Message "BACKUP VERIFIED - $destination" }
     catch { Write-Warning "Backup verified but the final log entry could not be written to $logPath." }
 } catch {
@@ -163,7 +100,5 @@ try {
         Write-Warning "Could not record the error in $logPath."
     }
     throw
-} finally {
-    if ($workspace) { Remove-BackupWorkspace $workspace -Log { param($message) Write-BackupLog $logPath $message } }
 }
 if ($MenuState) { $MenuState.Timer.Stop() } else { Write-Output "BACKUP VERIFIED - $destination" }

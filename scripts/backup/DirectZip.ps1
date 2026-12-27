@@ -1,0 +1,142 @@
+. "$PSScriptRoot/VMware-Backup.ps1"
+
+function Initialize-DirectZip {
+    if (!('CodexBackup.DirectZip' -as [type])) {
+        $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'DirectZip.cs'))
+        Add-Type -TypeDefinition $code -ReferencedAssemblies System.IO.Compression,System.IO.Compression.FileSystem,System.Core
+    }
+}
+
+function Assert-BackupAppsClosed {
+    if (Get-Process -Name 'ChatGPT','Codex' -ErrorAction SilentlyContinue) {
+        throw 'Fully exit ChatGPT and Codex before backing up. Close both apps and retry.'
+    }
+}
+
+function New-ZipStage {
+    param([string]$Parent)
+    $path = Join-Path $Parent ('.codex-zip-' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $path
+    $lock = [IO.File]::Open("$path\active.lock",'CreateNew','Write','None')
+    return @{Path=$path; Lock=$lock}
+}
+
+function Close-ZipStage {
+    param($Stage)
+    if (!$Stage) { return }
+    try {
+        $Stage.Lock.Dispose()
+        Remove-ZipStage $Stage.Path
+    } catch { Write-Warning "Could not clean up $($Stage.Path): $($_.Exception.Message)" }
+}
+
+function Remove-ZipStage {
+    param([string]$Path)
+    $dir = Get-Item -LiteralPath $Path -Force
+    if ($dir.Name -notmatch '^\.codex-zip-[0-9a-f]{32}$' -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected ZIP staging directory.'
+    }
+    # Only remove known temporary files. Never descend into links or unknown directories.
+    $lock = [IO.File]::Open("$Path\active.lock",'Open','Write','None')
+    try {
+        foreach ($sub in 'payload','metadata') {
+            $folder = Join-Path $Path $sub
+            if (!(Test-Path -LiteralPath $folder)) { continue }
+            if ([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked staging folder.' }
+            foreach ($file in Get-ChildItem -LiteralPath $folder -Force) {
+                if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                    $file.Name -notin 'Backup.zip','SHA256.txt','VERIFIED.txt','SOURCE-PATHS.txt','TOOL-VERSION.txt') {
+                    throw "Unrecognized staging file: $($file.Name)"
+                }
+            }
+        }
+        foreach ($sub in 'payload','metadata') {
+            $folder = Join-Path $Path $sub
+            if ([IO.Directory]::Exists($folder)) {
+                foreach ($file in [IO.Directory]::GetFiles($folder)) { [IO.File]::Delete($file) }
+                [IO.Directory]::Delete($folder)
+            }
+        }
+    } finally { $lock.Dispose() }
+    [IO.File]::Delete("$Path\active.lock")
+    [IO.Directory]::Delete($Path)
+}
+
+function Write-DirectBackup {
+    param($Sources, $Destination, $LogPath, $MenuState, [string]$ConversionSource, [datetime]$Started)
+    Initialize-DirectZip
+    $local = $remote = $null
+    $parent = Split-Path $Destination -Parent
+    $tempRoot = [IO.Path]::GetTempPath()
+    $roots = [Collections.Generic.Dictionary[string,string]]::new()
+    foreach ($entry in $Sources.GetEnumerator()) {
+        $source = (Get-Item -LiteralPath $entry.Value -Force).FullName
+        $prefix = $source.TrimEnd('\') + '\'
+        foreach ($location in $tempRoot,$parent) {
+            if (($location.TrimEnd('\') + '\').StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
+                throw "ZIP staging would be inside a source folder: $source"
+            }
+        }
+        $roots.Add($entry.Key, $source)
+    }
+    try {
+        $local = New-ZipStage $tempRoot
+        $scratch = $local.Path
+        $null = [IO.Directory]::CreateDirectory("$scratch\payload")
+        $zip = "$scratch\payload\Backup.zip"
+        if ($ConversionSource) {
+            $meta = $ConversionSource
+        } else {
+            $meta = [IO.Directory]::CreateDirectory("$scratch\metadata").FullName
+            $roots.Add('', $meta)
+            Get-BackupToolVersion | Set-Content -LiteralPath "$meta\TOOL-VERSION.txt" -Encoding ASCII
+            $Sources.GetEnumerator() | ForEach-Object { "$($_.Key) -> $($_.Value)" } |
+                Set-Content -LiteralPath "$meta\SOURCE-PATHS.txt" -Encoding UTF8
+            $homePath = $roots['Codex-home']
+            if (!(Test-Path -LiteralPath "$homePath\sessions" -PathType Container) -and
+                !(Test-Path -LiteralPath "$homePath\archived_sessions" -PathType Container)) {
+                throw 'No Codex sessions folder found.'
+            }
+        }
+        $plan = [CodexBackup.DirectZip]::new($roots)
+        if ($MenuState) { $MenuState.Files = $plan.Files; $MenuState.Bytes = $plan.Bytes }
+        $progress = {
+            param($phase)
+            if ($phase) {
+                $message = switch ($phase) {
+                    Pack { 'Compressing files and saving SHA-256 checksums' }
+                    Verify { 'Checking each archived file against its checksum' }
+                    Publish { 'Copying and verifying the completed ZIP' }
+                }
+                if ($LogPath) { Write-BackupLog $LogPath $message }
+                if ($MenuState) { Show-BackupStep $MenuState $message } else { Write-Host $message }
+            } elseif ($MenuState) { & $MenuState.OnTick $MenuState.Timer.Elapsed }
+        }
+        & $progress Pack
+        $plan.Build($zip, $progress)
+        & $progress Publish
+        $remote = New-ZipStage $parent
+        $payload = [IO.Directory]::CreateDirectory("$($remote.Path)\payload").FullName
+        [IO.File]::Copy($zip, "$payload\Backup.zip")
+        [IO.File]::Copy("$meta\SOURCE-PATHS.txt", "$payload\SOURCE-PATHS.txt")
+        $outer = @(Get-BackupInventory $payload)
+        foreach ($file in $zip,"$meta\SOURCE-PATHS.txt") {
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            if ($outer -cnotcontains "$hash  $(Split-Path $file -Leaf)") { throw "Published file failed verification: $file" }
+        }
+        $outer | Set-Content -LiteralPath "$payload\SHA256.txt" -Encoding UTF8
+        if ($ConversionSource) {
+            [IO.File]::Copy("$meta\VERIFIED.txt", "$payload\VERIFIED.txt")
+        } else {
+            "BACKUP VERIFIED - $Destination", 'SHA256 required', "Computer: $env:COMPUTERNAME", "Started: $($Started.ToString('o'))" |
+                Set-Content -LiteralPath "$payload\VERIFIED.txt" -Encoding UTF8
+        }
+        $plan.CheckSources()
+        if (!$ConversionSource) { Assert-BackupAppsClosed }
+        # A same-volume rename refuses an existing destination, including a concurrent backup.
+        [IO.Directory]::Move($payload, $Destination)
+    } finally {
+        Close-ZipStage $remote
+        Close-ZipStage $local
+    }
+}
