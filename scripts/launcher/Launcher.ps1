@@ -10,6 +10,8 @@ if ($Mode -eq '/preview') {
 }
 [IO.Directory]::CreateDirectory($root) | Out-Null
 . "$PSScriptRoot/Launcher-UI.ps1"
+. "$scriptsRoot/backup/DirectZip.ps1"
+Request-ZipCleanup $root
 while ($true) {
     Show-MenuHeader 'MAIN MENU'
     $available = @(Get-AvailableBackups $root)

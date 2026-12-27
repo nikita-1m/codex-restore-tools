@@ -47,20 +47,7 @@ function Get-BackupEstimate {
     [pscustomobject]@{Files=$files; Bytes=$bytes}
 }
 
-function Get-BackupFreeSpace {
-    param($Path)
-    try {
-        # Query the destination itself, including UNC shares and mounted folders.
-        if (!('CodexBackup.Storage' -as [type])) {
-            Add-Type -Namespace CodexBackup -Name Storage -MemberDefinition @'
-[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
-public static extern bool GetDiskFreeSpaceEx(string path, out ulong free, System.IntPtr total, System.IntPtr unused);
-'@
-        }
-        $free = [uint64]0
-        if ([CodexBackup.Storage]::GetDiskFreeSpaceEx($Path.TrimEnd('\')+'\',[ref]$free,[IntPtr]::Zero,[IntPtr]::Zero)) { return $free }
-    } catch { return }
-}
+. "$PSScriptRoot/../backup/ZipSpace.ps1"
 
 function Show-BackupPreview {
     param($Sources, $Root, $BaseName)
@@ -82,7 +69,7 @@ function Show-BackupPreview {
         Write-Host 'Backup details' -ForegroundColor Cyan
         if ($estimate) {
             Write-Host ('  Total files             {0:N0}' -f $estimate.Files)
-            Write-Host ('  Estimated backup size   {0:N2} GiB' -f ($estimate.Bytes / 1GB))
+            Write-Host ('  Uncompressed size       {0:N2} GiB' -f ($estimate.Bytes / 1GB))
         } else { Write-Host '  File count and size unavailable' -ForegroundColor Yellow }
         if ($null -eq $free) {
             Write-Host '  Available disk space    Unknown' -ForegroundColor Yellow
@@ -93,6 +80,11 @@ function Show-BackupPreview {
             Write-Host ('  Available disk space    {0:N2} GiB' -f ($free / 1GB)) -ForegroundColor Green
         }
         Write-Host ('─' * 60)
+        if ($estimate) {
+            foreach ($message in Get-ZipSpaceWarnings $Root $estimate.Bytes) {
+                Write-Host $message -ForegroundColor Yellow
+            }
+        }
         Write-MenuItem B 'Start backup'
         Write-MenuItem N 'Rename backup'
         Write-MenuItem M 'Return to main menu'

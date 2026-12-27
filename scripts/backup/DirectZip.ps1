@@ -1,3 +1,4 @@
+. "$PSScriptRoot/ZipSpace.ps1"
 . "$PSScriptRoot/VMware-Backup.ps1"
 
 function Initialize-DirectZip {
@@ -100,6 +101,10 @@ function Write-DirectBackup {
         }
         $plan = [CodexBackup.DirectZip]::new($roots)
         if ($MenuState) { $MenuState.Files = $plan.Files; $MenuState.Bytes = $plan.Bytes }
+        foreach ($message in Get-ZipSpaceWarnings $parent $plan.Bytes) {
+            if ($LogPath) { Write-BackupLog $LogPath $message }
+            if (!$MenuState) { Write-Warning $message }
+        }
         $progress = {
             param($phase)
             if ($phase) {
@@ -115,6 +120,10 @@ function Write-DirectBackup {
         & $progress Pack
         $plan.Build($zip, $progress)
         & $progress Publish
+        $free = Get-BackupFreeSpace $parent
+        if ($null -ne $free -and $free -lt (Get-Item -LiteralPath $zip).Length) {
+            throw 'Not enough free space to publish the completed ZIP. Free space and retry.'
+        }
         $remote = New-ZipStage $parent
         $payload = [IO.Directory]::CreateDirectory("$($remote.Path)\payload").FullName
         [IO.File]::Copy($zip, "$payload\Backup.zip")
@@ -135,8 +144,34 @@ function Write-DirectBackup {
         if (!$ConversionSource) { Assert-BackupAppsClosed }
         # A same-volume rename refuses an existing destination, including a concurrent backup.
         [IO.Directory]::Move($payload, $Destination)
+    } catch {
+        $cause = $_.Exception.GetBaseException()
+        if (($cause.HResult -band 0xffff) -in 39,112) {
+            throw 'Disk full. Free space on the temporary or backup drive and retry.'
+        }
+        throw
     } finally {
         Close-ZipStage $remote
         Close-ZipStage $local
+    }
+}
+
+function Request-ZipCleanup {
+    param([string]$Root, [string]$TempRoot = [IO.Path]::GetTempPath())
+    foreach ($parent in @($Root,$TempRoot) | Select-Object -Unique) {
+        foreach ($dir in Get-ChildItem -LiteralPath $parent -Directory -Force -Filter '.codex-zip-*' -ErrorAction SilentlyContinue) {
+            if ($dir.Name -notmatch '^\.codex-zip-[0-9a-f]{32}$' -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            # An active writer holds this file exclusively. Check again inside Remove-ZipStage.
+            $file = Join-Path $dir.FullName 'active.lock'
+            try {
+                if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { continue }
+                [IO.File]::Open($file,'Open','Write','None').Dispose()
+            } catch { continue }
+            Write-Host "Interrupted ZIP staging folder: $($dir.FullName)" -ForegroundColor Yellow
+            if ((Read-Host 'Remove these temporary files? [y/N]') -eq 'Y') {
+                try { Remove-ZipStage $dir.FullName }
+                catch { Write-Warning $_.Exception.Message }
+            }
+        }
     }
 }

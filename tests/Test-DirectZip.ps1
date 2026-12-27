@@ -1,0 +1,73 @@
+# Run with Windows PowerShell 5.1. Only touch disposable, redirected paths.
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path $PSScriptRoot -Parent
+. "$repo/scripts/backup/Backup-Catalog.ps1"
+. "$repo/scripts/backup/DirectZip.ps1"
+$work = New-BackupWorkspace
+$oldTemp = $env:TEMP
+$oldTmp = $env:TMP
+try {
+    $env:TEMP = $env:TMP = $work
+    $root = [IO.Directory]::CreateDirectory("$work\backups").FullName
+    $data = [IO.Directory]::CreateDirectory("$work\home\sessions").FullName
+    $null = [IO.Directory]::CreateDirectory("$work\project\empty")
+    $file = "$data\test.txt"
+    'original' | Set-Content -LiteralPath $file
+    $sources = [ordered]@{'Codex-home'="$work\home";'Additional-projects\1'="$work\project"}
+    $dest = "$root\20261227-1530-PC-name"
+    function Test-Write {
+        param($Target)
+        Write-DirectBackup -Sources $sources -Destination $Target -Started (Get-Date)
+    }
+    function Assert-BackupAppsClosed {}
+    Test-Write $dest
+    Test-BackupInventory $dest
+    $restore = New-BackupWorkspace
+    $out = Expand-VMwareBackup $dest $restore
+    if ((Get-Content "$out\Codex-home\sessions\test.txt") -ne 'original' -or
+        !(Test-Path "$out\Additional-projects\1\empty" -PathType Container)) {throw 'Round trip failed'}
+    $before = (Get-FileHash "$dest\Backup.zip").Hash
+    try { Test-Write $dest; throw 'Overwrite allowed' }
+    catch { if ($_.Exception.GetBaseException() -isnot [IO.IOException]) {throw} }
+    if ($before -ne (Get-FileHash "$dest\Backup.zip").Hash) {throw 'Replaced archive'}
+
+    $map = [Collections.Generic.Dictionary[string,string]]::new()
+    $map.Add('Codex-home',"$work\home")
+    $plan = [CodexBackup.DirectZip]::new($map)
+    'changed length' | Set-Content -LiteralPath $file
+    try { $plan.CheckSources(); throw 'Missed edit' } catch { if ($_ -notmatch 'Source changed') {throw} }
+    $plan = [CodexBackup.DirectZip]::new($map)
+    'late' | Set-Content "$data\late.txt"
+    try { $plan.CheckSources(); throw 'Missed addition' } catch { if ($_ -notmatch 'count changed') {throw} }
+    $plan = [CodexBackup.DirectZip]::new($map)
+    Remove-Item -LiteralPath "$data\late.txt"
+    try { $plan.CheckSources(); throw 'Missed deletion' } catch { if ($_ -notmatch 'count changed') {throw} }
+
+    function Get-BackupFreeSpace { return 1 }
+    try { Test-Write "$root\low"; throw 'Missed space check' }
+    catch { if ($_ -notmatch 'Not enough free space') {throw} }
+    if (Test-Path "$root\low") {throw 'Incomplete publication'}
+    function Get-BackupFreeSpace { return 1GB }
+    function Assert-BackupAppsClosed {throw 'Reopened'}
+    try { Test-Write "$root\busy"; throw 'Missed open app' }
+    catch { if ($_ -notmatch 'Reopened') {throw} }
+    if ((Test-Path "$root\busy") -or (Get-ChildItem $root,$work -Filter '.codex-zip-*' -Force)) {
+        throw 'Left incomplete backup or staging directory'
+    }
+    $stage = New-ZipStage $root
+    function Read-Host { 'Y' }
+    Request-ZipCleanup $root $work
+    if (!(Test-Path $stage.Path)) {throw 'Removed active staging'}
+    $stage.Lock.Dispose()
+    function Read-Host { 'N' }
+    Request-ZipCleanup $root $work
+    if (!(Test-Path $stage.Path)) {throw 'Ignored cleanup cancellation'}
+    function Read-Host { 'Y' }
+    Request-ZipCleanup $root $work
+    if (Test-Path $stage.Path) {throw 'Failed stale cleanup'}
+    'Direct ZIP tests passed'
+} finally {
+    $env:TEMP = $oldTemp
+    $env:TMP = $oldTmp
+    Remove-BackupWorkspace $work
+}
