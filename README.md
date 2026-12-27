@@ -10,7 +10,7 @@ I built this while automating desktop application tests. Each time I reverted a 
 
 | Goal | Choose | What happens |
 | --- | --- | --- |
-| Save work before a rollback | **B** | Creates a timestamped backup and verifies it with SHA-256 checksums. |
+| Save work before a rollback | **B** | Previews the backup, compares the copy with its sources and saves SHA-256 checksums for later verification. |
 | Recover a workspace | **R** to choose a backup (newest marked **(latest)**) | Previews the destinations, verifies the staged files, then replaces the selected folders. Keeps the previous folders for recovery. |
 | Combine chats from two machines | **C** | Compares conversation histories, skips duplicates and keeps both versions when they diverge. |
 | Reconnect chats to projects | **P** | Previews working folder fixes and can restore missing sidebar projects and pins. |
@@ -23,8 +23,10 @@ You’ll need Windows, Windows PowerShell 5.1 and Robocopy. Chat merging also ne
 
 1. Download the **Source code (zip)** from the [latest release](https://github.com/nikita-1m/codex-restore-tools/releases/latest) and extract the whole folder. For a VM, put it in a shared folder that survives rollback.
 2. Close ChatGPT and Codex, including the CLI. Double-click **Codex Backup and Restore.cmd** and approve the administrator prompt using the same Windows account.
-3. Press **B**. Wait for **BACKUP VERIFIED** before reverting the VM.
-4. Press **O** in the launcher to open the `backups` folder or **V** to verify a saved backup.
+3. Press **B** to review the source folders, destination, estimated size and free space. Press **N** to add a label, **M** to go back or **B** to start. Wait for **BACKUP VERIFIED** before reverting the VM.
+4. On success, press **O** to open this backup or **L** to inspect its log. Press **M** for the main menu, where **V** verifies a saved backup, or **Q** to quit.
+
+Backup names include the date, time and computer name, for example `20261227-1530-W11COOP18-Before VM rollback`. At the rename prompt, Enter keeps the current name and `-` removes the label. A duplicate gets a suffix such as `-2`. The size estimate covers uncompressed source files. A VMware ZIP can differ in size and needs local staging space.
 
 The backup includes your Codex home, roaming app data and the `ChatGPT` and `Codex` folders under Documents, where present. **Keep backups private.** They can contain credentials, conversations and project files.
 
