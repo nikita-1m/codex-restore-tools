@@ -13,10 +13,10 @@ while ($true) {
     $available = @(Get-AvailableBackups $root)
     Write-Host "Backups: $root ($($available.Count) available)"
     Write-Host
-    Write-MenuItem B 'Preview and create a backup'
-    Write-MenuItem R 'Choose a backup to preview and restore'
-    Write-MenuItem C 'Merge chat versions and optionally repair projects'
-    Write-MenuItem P 'Preview and repair projects after merge'
+    Write-MenuItem B 'Create a backup'
+    Write-MenuItem R 'Restore a backup'
+    Write-MenuItem C 'Merge chats from a backup'
+    Write-MenuItem P 'Repair projects after merge'
     Write-MenuItem V 'Verify a backup'
     Write-MenuItem O 'Open backups folder'
     Write-MenuItem Q 'Quit'
