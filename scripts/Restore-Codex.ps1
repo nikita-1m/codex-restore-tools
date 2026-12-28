@@ -47,12 +47,13 @@ $selectedBackup = Get-RestorableBackup -Path $BackupPath
 $backup = $selectedBackup.Folder
 $homeFolder = $selectedBackup.HomeFolder
 
+. "$PSScriptRoot/backup/VMware-Backup.ps1"
+. "$PSScriptRoot/projects/RestorePaths.ps1"
 $staged = @()
 $workspace = $null
 $contents = $backup.FullName
 try {
     if ($selectedBackup.Packed) {
-        . "$PSScriptRoot/backup/VMware-Backup.ps1"
         Test-BackupInventory $backup.FullName
         $workspace = New-BackupWorkspace
         $contents = Expand-VMwareBackup $backup.FullName $workspace
@@ -105,6 +106,7 @@ try {
             throw "Expected a regular destination folder: $target"
         }
         [pscustomobject]@{
+            Key = $entry.Key
             CodexHome = $entry.Key -eq $homeFolder
             Source = Join-Path $contents $entry.Key
             Target = $target
@@ -142,6 +144,7 @@ try {
     foreach ($item in $plan) {
         Write-Output "  $($item.Source.Replace($contents, $backup.FullName)) -> $($item.Target)"
     }
+    $preview = Invoke-RestorePathMigration -Plan $plan -Contents $contents
     if ($ChooseBackup -or $ConfirmLatest) {
         Write-Host 'Use a ChatGPT build at least as recent as the backup.'
         if ((Read-Host 'Apply the restore shown above? [y/N]') -ne 'Y') {
@@ -170,6 +173,22 @@ try {
         }
     }
 
+    Assert-AppClosed
+    $applied = Invoke-RestorePathMigration -Plan $plan -Contents $contents -Apply
+    if ($preview -and (!$applied -or $preview.Chats -ne $applied.Chats -or
+        $preview.Directories -ne $applied.Directories -or $preview.Projects -ne $applied.Projects -or
+        $preview.Sidebar -ne $applied.Sidebar -or !$preview.Missing.SetEquals($applied.Missing))) {
+        throw 'Path migration changed since preview. Live folders were untouched. Preview again.'
+    }
+    if ($applied -and $applied.Missing.Count) {
+        try {
+            $logRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'logs'
+            [void][IO.Directory]::CreateDirectory($logRoot)
+            $report = Join-Path $logRoot "restore-$id.log"
+            $applied.Missing | Sort-Object | Set-Content -LiteralPath $report -Encoding UTF8
+            Write-Host "Unavailable folder paths saved to $report"
+        } catch { Write-Warning 'Could not save the list of unavailable folders.' }
+    }
     Assert-AppClosed
     try {
         foreach ($item in $plan) {
