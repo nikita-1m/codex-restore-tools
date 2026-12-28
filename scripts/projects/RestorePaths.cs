@@ -129,8 +129,11 @@ namespace CodexRestore {
             // Only infer a profile for a conventional .codex home, never for a custom drive.
             if (home.From.EndsWith(@"\.codex",Ignore) && home.To.EndsWith(@"\.codex",Ignore)) {
                 string profile = Path.GetDirectoryName(home.From);
-                if (profile.StartsWith(@"C:\Users\",Ignore) && Under(old,profile)) {
-                    string candidate = Path.GetDirectoryName(home.To) + old.Substring(profile.Length);
+                string targetProfile = Path.GetDirectoryName(home.To);
+                if (profile.Length > 3 && targetProfile.Length > 3 &&
+                    profile.Substring(2).StartsWith(@"\Users\",Ignore) &&
+                    targetProfile.Substring(2).StartsWith(@"\Users\",Ignore) && Under(old,profile)) {
+                    string candidate = targetProfile + old.Substring(profile.Length);
                     if (Directory.Exists(candidate)) return Style(path,candidate);
                     Missing.Add(old);
                 }

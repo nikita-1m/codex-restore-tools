@@ -59,6 +59,8 @@ state.close()
         }
     }
     Check-Database create
+    $same = Set-ProfilePlan 'C:\Users\source-user' 'C:\Users\source-user'
+    if (Invoke-RestorePathMigration $same $work -Apply) { throw 'Same-account restore unexpectedly migrated' }
     $plan = Set-ProfilePlan 'C:\Users\source-user' 'D:\Users\guest'
     $before = (Get-FileHash "$db\state_5.sqlite").Hash
     $preview = Invoke-RestorePathMigration $plan $work

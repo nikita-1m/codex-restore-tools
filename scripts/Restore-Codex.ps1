@@ -203,6 +203,7 @@ try {
         $preview.Sidebar -ne $applied.Sidebar -or !$preview.Missing.SetEquals($applied.Missing))) {
         throw 'Path migration changed since preview. Live folders were untouched. Preview again.'
     }
+    $report = $null
     if ($applied -and $applied.Missing.Count) {
         try {
             $logRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'logs'
@@ -210,7 +211,7 @@ try {
             $report = Join-Path $logRoot "restore-$id.log"
             $applied.Missing | Sort-Object | Set-Content -LiteralPath $report -Encoding UTF8
             if (!$InteractiveProgress) { Write-Host "Unavailable folder paths saved to $report" }
-        } catch { Write-Warning 'Could not save the list of unavailable folders.' }
+        } catch { $report = $null; Write-Warning 'Could not save the list of unavailable folders.' }
     }
     Show-RestoreStep 'Activating restored folders'
     Assert-AppClosed

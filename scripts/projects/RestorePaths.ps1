@@ -14,6 +14,11 @@ function Invoke-RestorePathMigration {
     }
     $origin = $sources[$homeItem.Key]
     if (!$origin) { throw 'Missing Codex home in SOURCE-PATHS.txt.' }
+    # Same-location restores should not open or checkpoint the copied databases.
+    $changed = @($Plan | Where-Object {
+        $sources.ContainsKey($_.Key) -and $sources[$_.Key].TrimEnd('\') -ne $_.Target.TrimEnd('\')
+    })
+    if (!$changed.Count) { return }
     if ($env:CODEX_SQLITE_HOME -and $env:CODEX_SQLITE_HOME.TrimEnd('\') -ne $homeItem.Target) {
         throw 'A separate CODEX_SQLITE_HOME is configured. The restored chat database would not be used.'
     }
