@@ -138,6 +138,73 @@ namespace CodexRestore {
             return path;
         }
 
+
+        bool MoveField(Dictionary<string,object> obj, string key) {
+            if (obj == null || !obj.ContainsKey(key)) return false;
+            string text = obj[key] as string;
+            if (text != null) {
+                string next = Folder(text);
+                if (text == next) return false;
+                obj[key] = next;
+                return true;
+            }
+            var paths = obj[key] as object[];
+            if (paths == null) return false;
+            bool changed = false;
+            for (int i=0; i<paths.Length; i++) {
+                string old = paths[i] as string;
+                if (old == null) continue;
+                string next = Folder(old);
+                if (old != next) { paths[i] = next; changed = true; }
+            }
+            return changed;
+        }
+
+        // Only update location fields. Keep IDs, assignments, history and permission settings intact.
+        void Desktop(string file, bool apply) {
+            if (!File.Exists(file)) return;
+            const string hosts = "app-server-project-id-by-legacy-project-id-by-host";
+            var json = new JavaScriptSerializer { MaxJsonLength = 16777216 };
+            using (var db = new Catalog(file)) {
+                foreach (var row in db.Query("SELECT scope,key,value FROM settings WHERE " +
+                    "(scope='global' AND key IN ('local-projects',?)) OR key LIKE 'thread-workspace-state-v1:%' " +
+                    "OR key LIKE 'electron-owner-value:thread-workspace-root-hints:%' " +
+                    "OR key LIKE 'electron-owner-value:thread-projectless-output-directories:%'", hosts)) {
+                    var obj = json.DeserializeObject(row[2]) as Dictionary<string,object>;
+                    if (obj == null) continue;
+                    bool changed = false;
+                    if (row[1] == hosts) {
+                        foreach (string key in new List<string>(obj.Keys)) {
+                            if (!key.StartsWith("local:",Ignore) || !Clean(key.Substring(6)).Equals(home.From,Ignore)
+                                || home.From.Equals(home.To,Ignore)) continue;
+                            string next = "local:" + home.To;
+                            if (obj.ContainsKey(next)) throw new IOException("Conflicting desktop project registrations.");
+                            obj.Add(next,obj[key]);
+                            obj.Remove(key);
+                            changed = true;
+                        }
+                    } else if (row[1] == "local-projects") {
+                        foreach (var project in obj.Values)
+                            changed |= MoveField(project as Dictionary<string,object>,"rootPaths");
+                    } else if (row[1].StartsWith("thread-workspace-state-v1:")) {
+                        foreach (string field in new string[] {"applied","pending"}) {
+                            if (!obj.ContainsKey(field)) continue;
+                            var workspace = obj[field] as Dictionary<string,object>;
+                            changed |= MoveField(workspace,"cwd");
+                            changed |= MoveField(workspace,"projectSources");
+                        }
+                    } else {
+                        foreach (string key in new List<string>(obj.Keys)) changed |= MoveField(obj,key);
+                    }
+                    if (!changed) continue;
+                    db.Update("UPDATE settings SET value=? WHERE scope=? AND key=?",json.Serialize(obj),row[0],row[1]);
+                    Sidebar++;
+                }
+                db.Finish(apply);
+            }
+        }
+
+
         public void Run(string databaseFolder, bool apply) {
             if (home == null) throw new IOException("Cannot determine the source Codex home.");
             mappings.Sort((a,b)=>b.From.Length.CompareTo(a.From.Length));
@@ -165,6 +232,7 @@ namespace CodexRestore {
                 }
                 db.Finish(apply);
             }
+            Desktop(Path.Combine(databaseFolder,".codex-global-state.sqlite"),apply);
         }
     }
 }
