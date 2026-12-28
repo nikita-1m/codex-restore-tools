@@ -73,7 +73,8 @@ function Invoke-RobocopyWithProgress {
         [string]$Status,
         [switch]$Verify,
         [switch]$CodexHome,
-        [string]$LogPath
+        [string]$LogPath,
+        [scriptblock]$OnTick
     )
 
     $options = @('/E', '/XJ', '/SL', '/R:1', '/W:1', '/COPY:DAT', '/DCOPY:DAT', '/NP')
@@ -104,15 +105,15 @@ function Invoke-RobocopyWithProgress {
     $startInfo.CreateNoWindow = $true
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
-    $liveLine = $Host.Name -eq 'ConsoleHost' -and ![Console]::IsOutputRedirected -and [Console]::WindowWidth -gt 32
-    $consoleMode = if ($liveLine) { Disable-LauncherQuickEdit }
+    $liveLine = !$OnTick -and $Host.Name -eq 'ConsoleHost' -and ![Console]::IsOutputRedirected -and [Console]::WindowWidth -gt 32
+    $consoleMode = if ($liveLine -or $OnTick) { Disable-LauncherQuickEdit }
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $process = $null
     $lineFinished = $false
     try {
         if ($liveLine) {
             Write-CopyStatusLine -Status $Status -Suffix '  00:00 elapsed.'
-        } else {
+        } elseif (!$OnTick) {
             Write-Host "$Status..."
         }
         $process = [Diagnostics.Process]::Start($startInfo)
@@ -127,6 +128,8 @@ function Invoke-RobocopyWithProgress {
                 $time = '{0:00}:{1:00}' -f [Math]::Floor($elapsed.TotalMinutes), $elapsed.Seconds
                 Write-CopyStatusLine -Status $Status -Suffix "  $time elapsed$animation"
             }
+        } elseif ($OnTick) {
+            while (!$process.WaitForExit(1000)) { & $OnTick }
         } else {
             $process.WaitForExit()
         }
@@ -144,11 +147,12 @@ function Invoke-RobocopyWithProgress {
             $elapsed = $timer.Elapsed
             $time = '{0:00}:{1:00}' -f [Math]::Floor($elapsed.TotalMinutes), $elapsed.Seconds
             Write-CopyStatusLine -Status $Status -Suffix "  $time elapsed - $outcome" -Complete
-        } else {
+        } elseif (!$OnTick) {
             Write-Host "  $outcome"
         }
         $lineFinished = $true
         if ($failed) {
+            if ($OnTick) { Write-Host }
             Write-Host $output
             if ($errors) {
                 Write-Host $errors

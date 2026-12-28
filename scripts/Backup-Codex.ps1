@@ -64,12 +64,8 @@ if ($MenuState) {
     $MenuState.Files = 0
     $MenuState.Bytes = 0L
     $MenuState.NextTick = 1000
-    $MenuState.OnTick = {
-        param($Elapsed)
-        if (![Console]::IsOutputRedirected) {
-            Write-Host ("`rElapsed time  " + $Elapsed.ToString('hh\:mm\:ss')) -NoNewline
-        }
-    }
+    $MenuState.OnTick = { param($Elapsed) if (![Console]::IsOutputRedirected) { Write-OperationElapsed $Elapsed } }
+    $onTick = { & $MenuState.OnTick $MenuState.Timer.Elapsed }
     $MenuState.Steps = @('Preparing backup') + @($sources.Keys | ForEach-Object { "Copying $_" }) +
         @('Comparing copies with original files', 'Saving SHA-256 checksums to detect later changes')
     $started = Get-Date
@@ -119,12 +115,12 @@ try {
         "$($entry.Key) -> $($entry.Value)"
     }
     $manifest | Set-Content -LiteralPath (Join-Path $contents 'SOURCE-PATHS.txt') -Encoding UTF8
-    Write-Host "Backing up to $destination"
+    if (!$MenuState) { Write-Host "Backing up to $destination" }
 
     foreach ($entry in $sources.GetEnumerator()) {
         $target = Join-Path $contents $entry.Key
         if ($MenuState) { Show-BackupStep $MenuState "Copying $($entry.Key)" }
-        $copyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -CodexHome:($entry.Key -eq 'Codex-home') -LogPath $logPath -Status "Copying $($entry.Key)"
+        $copyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -CodexHome:($entry.Key -eq 'Codex-home') -LogPath $logPath -Status "Copying $($entry.Key)" -OnTick $onTick
         if ($copyCode -ge 8) {
             throw "Robocopy failed with code $copyCode for $($entry.Value). Incomplete backup: $destination"
         }
@@ -133,7 +129,7 @@ try {
     if ($MenuState) { Show-BackupStep $MenuState 'Comparing copies with original files' }
     foreach ($entry in $sources.GetEnumerator()) {
         $target = Join-Path $contents $entry.Key
-        $verifyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -CodexHome:($entry.Key -eq 'Codex-home') -LogPath $logPath -Status "Verifying $($entry.Key)" -Verify
+        $verifyCode = Invoke-RobocopyWithProgress -Source $entry.Value -Destination $target -CodexHome:($entry.Key -eq 'Codex-home') -LogPath $logPath -Status "Verifying $($entry.Key)" -Verify -OnTick $onTick
         if ($verifyCode -ne 0) {
             throw "Verification reported code $verifyCode for $($entry.Value). Backup requires review: $destination"
         }
@@ -150,7 +146,7 @@ try {
     $inventory | Set-Content -LiteralPath (Join-Path $contents 'SHA256.txt') -Encoding UTF8
     if ($workspace) {
         if ($MenuState) { Show-BackupStep $MenuState 'Packing and verifying ZIP archive' }
-        Write-VMwareBackup -Source $contents -Destination $destination -LogPath $logPath
+        Write-VMwareBackup -Source $contents -Destination $destination -LogPath $logPath -OnTick $onTick
     }
     if ($MenuState) { Show-BackupStep $MenuState 'Finalizing backup' }
     "BACKUP VERIFIED - $destination", 'SHA256 required', "Computer: $env:COMPUTERNAME", "Started: $($started.ToString('o'))" | Set-Content -LiteralPath (Join-Path $destination 'VERIFIED.txt') -Encoding UTF8
