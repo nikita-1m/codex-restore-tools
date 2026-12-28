@@ -63,12 +63,7 @@ if ($MenuState) {
     $MenuState.Timer = [Diagnostics.Stopwatch]::StartNew()
     $MenuState.Files = 0
     $MenuState.Bytes = 0L
-    $MenuState.OnTick = {
-        param($Elapsed)
-        if (![Console]::IsOutputRedirected) {
-            Write-Host ("`rElapsed time  " + $Elapsed.ToString('hh\:mm\:ss')) -NoNewline
-        }
-    }
+    $MenuState.OnTick = { param($Elapsed) if (![Console]::IsOutputRedirected) { Write-OperationElapsed $Elapsed } }
     $MenuState.Steps = @('Preparing backup','Compressing files and saving SHA-256 checksums',
         'Checking each archived file against its checksum','Copying and verifying the completed ZIP')
     $started = Get-Date

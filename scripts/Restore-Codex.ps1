@@ -5,7 +5,8 @@ param(
     [string[]]$AdditionalProject = @(),
     [switch]$ChooseBackup,
     [switch]$ConfirmLatest,
-    [switch]$Apply
+    [switch]$Apply,
+    [switch]$InteractiveProgress
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,11 +53,25 @@ $homeFolder = $selectedBackup.HomeFolder
 $staged = @()
 $workspace = $null
 $contents = $backup.FullName
+$onTick = $null
+if ($InteractiveProgress) {
+    . "$PSScriptRoot/launcher/Launcher-UI.ps1"
+    $state = @{Path=$backup.FullName; Timer=[Diagnostics.Stopwatch]::StartNew(); Steps=@('Checking backup integrity')}
+    if ($selectedBackup.Packed) { $state.Steps += 'Unpacking and checking archived files' }
+    $state.Steps += @('Staging restored folders','Checking staged copies','Updating chat and project paths','Activating restored folders')
+    $onTick = { if (![Console]::IsOutputRedirected) { Write-OperationElapsed $state.Timer.Elapsed } }
+}
+function Show-RestoreStep($step) {
+    if ($InteractiveProgress) { Show-BackupStep $state $step 'RESTORE IN PROGRESS' }
+}
 try {
     if ($selectedBackup.Packed) {
-        Test-BackupInventory $backup.FullName
+        Show-RestoreStep 'Checking backup integrity'
+        Test-BackupInventory $backup.FullName -OnTick $onTick
         $workspace = New-BackupWorkspace
-        $contents = Expand-VMwareBackup $backup.FullName $workspace
+        Show-RestoreStep 'Unpacking and checking archived files'
+        $contents = Expand-VMwareBackup $backup.FullName $workspace -OnTick $onTick
+        if ($InteractiveProgress) { Show-MenuHeader 'RESTORE BACKUP' }
     }
     $codexRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
     $documents = [Environment]::GetFolderPath('MyDocuments')
@@ -158,21 +173,29 @@ try {
 
     Assert-AppClosed
     . "$PSScriptRoot/backup/Integrity.ps1"
-    if (!$selectedBackup.Packed) { Test-BackupInventory $backup.FullName }
-    Write-Host 'Starting restore. Staging and verification progress will appear below.'
+    if (!$selectedBackup.Packed) {
+        Show-RestoreStep 'Checking backup integrity'
+        Test-BackupInventory $backup.FullName -OnTick $onTick
+    }
+    if (!$InteractiveProgress) { Write-Host 'Starting restore. Staging and verification progress will appear below.' }
+    Show-RestoreStep 'Staging restored folders'
     foreach ($item in $plan) {
         New-Item -ItemType Directory -Path $item.Stage | Out-Null
         $staged += $item
-        $copyCode = Invoke-RobocopyWithProgress -Source $item.Source -Destination $item.Stage -CodexHome:$item.CodexHome -Status "Staging $($item.Target)"
+        $copyCode = Invoke-RobocopyWithProgress -Source $item.Source -Destination $item.Stage -CodexHome:$item.CodexHome -Status "Staging $($item.Target)" -OnTick $onTick
         if ($copyCode -ge 8) {
             throw "Staging failed with code $copyCode. Live folders were untouched. Staging: $($item.Stage)"
         }
-        $verifyCode = Invoke-RobocopyWithProgress -Source $item.Source -Destination $item.Stage -CodexHome:$item.CodexHome -Status "Verifying staged copy for $($item.Target)" -Verify
+    }
+    Show-RestoreStep 'Checking staged copies'
+    foreach ($item in $plan) {
+        $verifyCode = Invoke-RobocopyWithProgress -Source $item.Source -Destination $item.Stage -CodexHome:$item.CodexHome -Status "Verifying staged copy for $($item.Target)" -Verify -OnTick $onTick
         if ($verifyCode -ne 0) {
             throw "Staging verification reported code $verifyCode. Live folders were untouched. Staging: $($item.Stage)"
         }
     }
 
+    Show-RestoreStep 'Updating chat and project paths'
     Assert-AppClosed
     $applied = Invoke-RestorePathMigration -Plan $plan -Contents $contents -Apply
     if ($preview -and (!$applied -or $preview.Chats -ne $applied.Chats -or
@@ -186,13 +209,14 @@ try {
             [void][IO.Directory]::CreateDirectory($logRoot)
             $report = Join-Path $logRoot "restore-$id.log"
             $applied.Missing | Sort-Object | Set-Content -LiteralPath $report -Encoding UTF8
-            Write-Host "Unavailable folder paths saved to $report"
+            if (!$InteractiveProgress) { Write-Host "Unavailable folder paths saved to $report" }
         } catch { Write-Warning 'Could not save the list of unavailable folders.' }
     }
+    Show-RestoreStep 'Activating restored folders'
     Assert-AppClosed
     try {
         foreach ($item in $plan) {
-            Write-Host "Activating $($item.Target)..."
+            if (!$InteractiveProgress) { Write-Host "Activating $($item.Target)..." }
             if (Test-Path -LiteralPath $item.Target) {
                 Rename-Item -LiteralPath $item.Target -NewName (Split-Path -Path $item.Previous -Leaf)
                 $item.SavedPrevious = $true
@@ -223,6 +247,15 @@ try {
         throw "Restore failed. Original folders are back in place. $($restoreError.Exception.Message)"
     }
 
+    if ($InteractiveProgress) {
+        $state.Timer.Stop()
+        Show-BackupStep $state '' 'RESTORE COMPLETE'
+        if ($applied) {
+            Write-Host "Updated $($applied.Chats) chat paths and $($applied.Projects) project roots."
+            if ($applied.Missing.Count -and $report) { Write-Host "Unavailable folder paths saved to $report" }
+        }
+        Write-Host
+    }
     foreach ($item in $plan) {
         if ($item.SavedPrevious) {
             Write-Output "Snapshot copy kept: $($item.Previous)"

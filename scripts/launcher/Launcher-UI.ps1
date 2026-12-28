@@ -97,21 +97,31 @@ function Show-BackupPreview {
                 Write-Host "Current name: $(Split-Path $path -Leaf)"
                 $value = (Read-Host 'Custom name (Enter to cancel, - to reset)').Trim()
                 if ($value -eq '-') { $label = '' }
-                elseif ($value.Length -gt 48 -or $value -match '[^\p{L}\p{M}\p{Nd} _-]') {
-                    $warning = 'Use up to 48 letters, digits, spaces, hyphens or underscores.'
+                elseif ($value.Length -gt 48 -or $value -match '[<>:"/\\|?*\p{Cc}]|\.$') {
+                    $warning = 'Use up to 48 characters. Avoid Windows-invalid characters and a trailing period.'
                 } elseif ($value) { $label = $value }
             }
         }
     }
 }
 
+function Write-OperationElapsed {
+    param([TimeSpan]$Elapsed)
+    $time = '{0:00}:{1:00}:{2:00}' -f [Math]::Floor($Elapsed.TotalHours), $Elapsed.Minutes, $Elapsed.Seconds
+    if ([Console]::IsOutputRedirected -or $Host.Name -ne 'ConsoleHost') {
+        Write-Host "Elapsed time  $time"
+    } else {
+        Write-Host ([string][char]13 + "Elapsed time  $time") -NoNewline
+    }
+}
+
 function Show-BackupStep {
-    param($State, $Step)
-    Show-MenuHeader 'BACKUP IN PROGRESS'
+    param($State, $Step, [string]$Title = 'BACKUP IN PROGRESS')
+    Show-MenuHeader $Title
     Write-Host (Split-Path $State.Path -Leaf) -ForegroundColor White
     Write-Host
     Write-Host 'Progress' -ForegroundColor Cyan
-    $index = $State.Steps.IndexOf($Step)
+    $index = if ($Step) { $State.Steps.IndexOf($Step) } else { $State.Steps.Count }
     for ($i = 0; $i -lt $State.Steps.Count; $i++) {
         $text = $State.Steps[$i]
         if ($i -lt $index) { Write-Host "  [✓] $text" -ForegroundColor Green }
@@ -119,8 +129,8 @@ function Show-BackupStep {
         else { Write-Host "  [ ] $text" -ForegroundColor DarkGray }
     }
     Write-Host
-    Write-Host 'Please do not close this window.'
-    Write-Host "Elapsed time  $($State.Timer.Elapsed.ToString('hh\:mm\:ss'))"
+    if ($Step) { Write-Host 'Please do not close this window.' }
+    Write-OperationElapsed $State.Timer.Elapsed
 }
 
 function Show-BackupResult {

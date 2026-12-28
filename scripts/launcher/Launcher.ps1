@@ -47,11 +47,17 @@ while ($true) {
     }
     $titles = @{ R='RESTORE BACKUP'; C='MERGE CHATS'; P='REPAIR PROJECTS'; V='VERIFY BACKUP' }
     Show-MenuHeader $titles[$key]
-    switch ($key) {
-        R { & "$scriptsRoot\Restore-Codex.ps1" -BackupRoot $root -ChooseBackup }
-        C { & "$scriptsRoot\Merge-CodexChats.ps1" -BackupRoot $root }
-        P { & "$scriptsRoot\Repair-CodexProjects.ps1" -BackupRoot $root }
-        V { & "$scriptsRoot\Verify-Codex.ps1" -BackupRoot $root }
+    try {
+        switch ($key) {
+            R { & "$scriptsRoot\Restore-Codex.ps1" -BackupRoot $root -ChooseBackup -InteractiveProgress }
+            C { & "$scriptsRoot\Merge-CodexChats.ps1" -BackupRoot $root }
+            P { & "$scriptsRoot\Repair-CodexProjects.ps1" -BackupRoot $root }
+            V { & "$scriptsRoot\Verify-Codex.ps1" -BackupRoot $root -InteractiveProgress }
+        }
+    } catch {
+        if ($key -notin 'R','V') { throw }
+        Show-MenuHeader "$($titles[$key]) FAILED" Red
+        Write-Host $_.Exception.GetBaseException().Message -ForegroundColor Red
     }
     Write-Host
     Write-MenuItem M 'Return to main menu'

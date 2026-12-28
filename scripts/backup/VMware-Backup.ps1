@@ -17,9 +17,10 @@ function Remove-BackupWorkspace {
 }
 
 function Expand-VMwareBackup {
-    param([string]$Folder, [string]$Workspace)
+    param([string]$Folder, [string]$Workspace, [scriptblock]$OnTick)
 
-    Write-Host 'Unpacking and verifying the local copy...'
+    if (!$OnTick) { Write-Host 'Unpacking and verifying the local copy...' }
+    $clock = if ($OnTick) { [Diagnostics.Stopwatch]::StartNew() }
     $localZip = Join-Path $Workspace 'Backup.zip'
     [IO.File]::Copy((Join-Path $Folder 'Backup.zip'), $localZip)
     $expected = [IO.File]::ReadAllLines((Join-Path $Folder 'SHA256.txt'))
@@ -31,6 +32,7 @@ function Expand-VMwareBackup {
     $zip = [IO.Compression.ZipFile]::OpenRead($localZip)
     try {
         foreach ($entry in $zip.Entries) {
+            if ($OnTick -and $clock.ElapsedMilliseconds -ge 1000) { & $OnTick; $clock.Restart() }
             $name = $entry.FullName.Replace('/', '\')
             # Reject absolute paths, traversal, alternate data streams and ambiguous names.
             if ($name -match '(^|\\)(\\|[^\\]*[. ](\\|$))|[:*?"<>|\x00-\x1f]' -or !$name) {
@@ -53,7 +55,7 @@ function Expand-VMwareBackup {
     } finally { $zip.Dispose() }
     Remove-TemporaryFile $localZip
     if (!(Test-Path -LiteralPath (Join-Path $root 'SHA256.txt') -PathType Leaf)) { throw 'Missing archive inventory.' }
-    Test-BackupInventory $root
+    Test-BackupInventory $root -OnTick $OnTick
     if ((Get-BackupHomeFolder $root) -ne 'Codex-home') { throw 'Missing archived Codex sessions.' }
     return $root
 }
