@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.4.1
+
+- Use the same progress checklist for Backup, Restore and Verify, with one elapsed-time line.
+- Accept periods and other Windows-safe punctuation in backup labels.
+
 ## v0.4.0
 
 - Preview sources, estimated size, file count and available destination space before starting a backup. Add an optional label to a shorter timestamped name. Keep older backups readable.
