@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Automatically update chat paths, project roots and sidebar locations when restoring under a different Windows profile. Preserve unavailable project references and report them without interrupting restore.
+- Show verification and restore progress, including the path migration step before activation.
+
 - Write ZIP backups directly on hosts and guests. Check source changes, archived contents and the published copy before marking success.
 - Show uncompressed size and space warnings. Offer to clean up interrupted ZIP staging folders and retry from the beginning.
 - Add an optional verified folder-to-ZIP conversion script. Keep older backups readable.

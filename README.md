@@ -32,6 +32,14 @@ Backup names include the date, time and computer name, for example `20261227-153
 
 The backup includes your Codex home, roaming app data and the `ChatGPT` and `Codex` folders under Documents, where present. **Keep backups private.** They can contain credentials, conversations and project files.
 
+## Restore under a different Windows account
+
+Choose **R** and review the automatic path migration counts before confirming. When the destination differs, Windows PowerShell 5.1 uses the SQLite library included with Windows to update chat paths, working directories and sidebar locations in the staged copy. It checks ordinary and compressed chat files before activation. The original backup stays unchanged. Legacy backups without source paths cannot be mapped automatically.
+
+You can keep host-only projects off the VM. The tool preserves their paths and project assignments and lists unavailable locations in `logs\restore-*.log`. It does not create empty projects or change network paths. A linked project still needs its files at an accessible path before you can work on them. Sharing a folder under a different path does not automatically connect it to a project.
+
+Use **C** to bring conversations back while retaining host files. **R** replaces the selected folder trees, including Documents folders in the backup. Host-only files under those trees can end up in the previous-folder snapshots. Keep a current host backup before restoring.
+
 ## Bring VM chats back to your PC
 
 Suppose you started debugging a failure on your PC, then tried a different fix in the VM. If both copies of the chat have new messages, the merger keeps both conversations. If the VM simply continued the same chat, it imports the longer version and archives the shorter one.
