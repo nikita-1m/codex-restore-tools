@@ -9,6 +9,16 @@ using Microsoft.Win32.SafeHandles;
 
 namespace CodexBackup {
 public sealed class DirectZip {
+    // Directory.CreateDirectory silently accepts a competing backup's existing folder.
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateDirectoryW(string path, IntPtr securityAttributes);
+
+    public static void ReserveDestination(string path) {
+        if (!CreateDirectoryW(path, IntPtr.Zero))
+            throw new IOException("Could not reserve backup folder " + path,
+                new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+    }
+
     sealed class Item {
         public string Path;
         public FileAttributes Attributes;

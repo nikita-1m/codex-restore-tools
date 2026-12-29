@@ -86,6 +86,8 @@ function Write-DirectBackup {
     param($Sources, $Destination, $LogPath, $MenuState, [string]$ConversionSource, [datetime]$Started)
     Initialize-DirectZip
     $local = $remote = $null
+    $reserved = $false
+    $created = @()
     $parent = Split-Path $Destination -Parent
     $tempRoot = [IO.Path]::GetTempPath()
     $roots = [Collections.Generic.Dictionary[string,string]]::new()
@@ -149,17 +151,30 @@ function Write-DirectBackup {
             throw 'Not enough free space to publish the completed ZIP. Free space and retry.'
         }
         $remote = New-ZipStage $parent
-        $payload = [IO.Directory]::CreateDirectory("$($remote.Path)\payload").FullName
+        $stage = [IO.Directory]::CreateDirectory("$($remote.Path)\payload").FullName
+        $payload = $stage
+        # Shared folders can deny a populated directory move even after all handles close.
+        # Reserve the name exclusively and keep the completion marker outside until verified.
+        if ($parent.StartsWith('\\') -or [IO.DriveInfo]::new([IO.Path]::GetPathRoot($parent)).DriveType -eq 'Network') {
+            if ($LogPath) { Write-BackupLog $LogPath 'Reserving network folder and copying ZIP' }
+            [CodexBackup.DirectZip]::ReserveDestination($Destination)
+            $reserved = $true
+            $payload = $Destination
+        }
         [IO.File]::Copy($zip, "$payload\Backup.zip")
+        $created += "$payload\Backup.zip"
         [IO.File]::Copy("$meta\SOURCE-PATHS.txt", "$payload\SOURCE-PATHS.txt")
+        $created += "$payload\SOURCE-PATHS.txt"
+        if ($LogPath) { Write-BackupLog $LogPath 'Checking destination ZIP and source-path hashes' }
         $outer = @(Get-BackupInventory $payload)
         foreach ($file in $zip,"$meta\SOURCE-PATHS.txt") {
             $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
             if ($outer -cnotcontains "$hash  $(Split-Path $file -Leaf)") { throw "Published file failed verification: $file" }
         }
         $outer | Set-Content -LiteralPath "$payload\SHA256.txt" -Encoding UTF8
+        $created += "$payload\SHA256.txt"
         if ($ConversionSource) {
-            [IO.File]::Copy("$meta\VERIFIED.txt", "$payload\VERIFIED.txt")
+            [IO.File]::Copy("$meta\VERIFIED.txt", "$stage\VERIFIED.txt")
             $check = New-BackupWorkspace
             try {
                 Test-BackupInventory $payload
@@ -174,12 +189,17 @@ function Write-DirectBackup {
             } finally { Remove-BackupWorkspace $check }
         } else {
             "BACKUP VERIFIED - $Destination", 'SHA256 required', "Computer: $env:COMPUTERNAME", "Started: $($Started.ToString('o'))" |
-                Set-Content -LiteralPath "$payload\VERIFIED.txt" -Encoding UTF8
+                Set-Content -LiteralPath "$stage\VERIFIED.txt" -Encoding UTF8
         }
         $plan.CheckSources()
         if (!$ConversionSource) { Assert-BackupAppsClosed }
-        # A same-volume rename refuses an existing destination, including a concurrent backup.
-        [IO.Directory]::Move($payload, $Destination)
+        if ($reserved) {
+            if ($LogPath) { Write-BackupLog $LogPath 'Publishing network backup completion marker' }
+            [IO.File]::Move("$stage\VERIFIED.txt", "$Destination\VERIFIED.txt")
+            $reserved = $false
+        } else {
+            [IO.Directory]::Move($payload, $Destination)
+        }
     } catch {
         $cause = $_.Exception.GetBaseException()
         if (($cause.HResult -band 0xffff) -in 39,112) {
@@ -187,6 +207,15 @@ function Write-DirectBackup {
         }
         throw
     } finally {
+        if ($reserved) {
+            try {
+                $attributes = [IO.File]::GetAttributes($Destination)
+                if (($attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                    [IO.File]::Exists("$Destination\VERIFIED.txt")) { throw 'Destination changed.' }
+                foreach ($file in $created) { [IO.File]::Delete($file) }
+                [IO.Directory]::Delete($Destination, $false)
+            } catch { Write-Warning "Check incomplete backup folder $Destination. $($_.Exception.Message)" }
+        }
         Close-ZipStage $remote
         Close-ZipStage $local
     }
