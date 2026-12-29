@@ -178,5 +178,5 @@ function Get-RestorableBackup {
     if ($packed -and !(Test-Path -LiteralPath (Join-Path $backup.FullName 'SHA256.txt') -PathType Leaf)) {
         throw 'Missing SHA256.txt for packed backup.'
     }
-    return [pscustomobject]@{ Folder = $backup; HomeFolder = $homeFolder; Packed = $packed }
+    return [pscustomobject]@{ Folder = $backup; HomeFolder = $homeFolder; Packed = $packed; Origin = $origin }
 }

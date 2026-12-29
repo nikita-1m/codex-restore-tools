@@ -18,6 +18,7 @@ if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
 . (Join-Path $PSScriptRoot 'backup/Backup-Catalog.ps1')
 . (Join-Path $PSScriptRoot 'chats/Codex-ChatIndex.ps1')
 . (Join-Path $PSScriptRoot 'chats/Codex-ChatVersions.ps1')
+. (Join-Path $PSScriptRoot 'chats/Chat-Titles.ps1')
 
 . "$PSScriptRoot/shared/Operation-Cleanup.ps1"
 
@@ -246,6 +247,7 @@ function Save-PendingChatImport {
         Archived = $Change.Archived
         Superseded = @($Change.Superseded)
         Name = $Change.Name
+        HostName = $Change.HostName
         Digest = $Change.Digest
         SpawnParentId = $Change.SpawnParentId
         Category = $Change.Category
@@ -364,9 +366,19 @@ try {
         }
     }
     $warningTitles = Get-ChatWarningTitles @($codexRoot, $source)
-    $backupTitles = Get-ChatWarningTitles @($source)
+    $backupTitles = Get-SavedChatTitles $source $scratch
+    $localTitles = Get-SavedChatTitles $codexRoot $scratch
     $plan = New-CodexChatMergePlan $codexRoot $currentChats $backupChats $scratch $warningTitles $backupTitles $options $pending
     $changes = $plan.Changes
+    foreach ($change in $changes) {
+        if (!$change.PendingDirectory) {
+            Set-MergeTitles $change $localTitles $backupTitles $env:COMPUTERNAME $selected.Origin
+        }
+        if ($change.HostName) {
+            Write-MergeStatus "  Rename host chat $($change.OriginalId) to $($change.HostName)"
+            Write-MergeStatus "  Import separate chat as $($change.Name)"
+        }
+    }
     foreach ($candidate in $changes) { Write-MergeLog "Planned $($candidate.Action) $($candidate.Category) $($candidate.OriginalId) -> $($candidate.Id)" }
     $excluded = $plan.Excluded
     Write-MergeStatus "Excluded by selection: $($excluded.Guardian) Guardian reviews, $($excluded.Subagent) other subagents, $($excluded.Side) side chats and $($excluded.EmptySide) empty side chats."
@@ -503,7 +515,7 @@ try {
                     }
                 }
                 if ($change.Name) {
-                    $null = Invoke-CodexIndexRequest $index 'thread/name/set' @{ threadId = $id; name = $change.Name }
+                    Set-VerifiedChatName $index $id $change.Name
                 }
                 if ($change.Archived) {
                     $null = Invoke-CodexIndexRequest $index 'thread/archive' @{ threadId = $id }
@@ -538,6 +550,9 @@ try {
             try {
                 if (!$verified.ContainsKey($id) -or $verified[$id] -ne $change.Archived) {
                     throw 'The indexed chat or its expected archive state could not be verified.'
+                }
+                if ($change.Action -eq 'Separate' -and $change.HostName) {
+                    Set-VerifiedChatName $index $change.OriginalId $change.HostName
                 }
                 if ($change.Action -ne 'Add') {
                     Register-ChatVersion $codexRoot $change.OriginalId $id
