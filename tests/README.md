@@ -10,3 +10,15 @@ Use Windows PowerShell 5.1 and a Node.js runtime with node:sqlite on PATH. From 
 Each Test-*.ps1 suite runs in a new process. A failed assertion produces a nonzero exit code. Use synthetic, disposable data for automated tests. Keep real backups, logs, paths and databases out of Git. Run the focused tests after each change and the full suite before merging.
 
 For release testing follow [Chat merge acceptance](acceptance/Chat-Merge.md). Record the commit, Windows and Codex versions, test ID, actual result and screenshot or log reference privately. An automated pass alone does not establish desktop behavior.
+
+## Optional original-ID experiment
+
+Use trusted local ZIPs from the same starting state. Pick a main chat with one strictly longer active rollout in the incoming backup. Supply the IDs of its direct side chats to check their relationships too. Run in Windows PowerShell 5.1 with the installed Codex CLI available.
+
+```powershell
+.\tests\merge\Invoke-ExtensionCheck.ps1 -HostZip $beforeZip -BackupZip $vmZip -ChatId $parent -SideIds @($child1, $child2)
+```
+
+The harness reads selected JSONL files from the ZIPs, starts isolated indexers in disposable homes and checks the original ID, a custom test title, parent links and turn digests against an independent read of the VM version. It does not apply a merge to the desktop. Never use the internal replacement helper on live files.
+
+The experiment accepts one extended segment with an exact byte prefix. Other parent segments must already exist. It does not handle compressed sessions, concurrent desktop writes, database recovery after a crash, pins or project repair. The synthetic suite checks rollback of the changed file when verification throws. Use the manual cases for desktop behavior.
