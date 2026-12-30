@@ -88,6 +88,12 @@ function verifyIndex(home,rows,work) {
     const projects=db.prepare('SELECT id,name,path FROM projects JOIN project_roots ON project_id=id').all()
     const chat=db.prepare("SELECT cwd,project_id FROM threads WHERE id=? AND archived=0 AND attached_thread_parent_id IS NULL AND thread_source='user'")
     for (const row of rows) {
+      if (row.sideTab) {
+        const side=db.prepare("SELECT attached_thread_parent_id AS parent,cwd FROM threads WHERE id=? AND archived=0 AND thread_source='user'").get(row.id)
+        check(side && row.parent && side.parent===row.parent && chat.get(row.parent) &&
+          normalize(side.cwd)===normalize(row.root),'Side relationship changed')
+        continue
+      }
       const t=chat.get(row.id)
       check(t && row.project && t.project_id===row.project && normalize(t.cwd)===normalize(row.root),'Chat mapping changed')
       const matches=projects.filter(p=>p.id===row.project || p.name.toLowerCase()===row.name.toLowerCase() ||
@@ -144,7 +150,21 @@ function apply(home, rows, work) {
     db.exec('PRAGMA trusted_schema=OFF')
     const state=read(db,home)
     const before=state.values.map(v=>JSON.stringify(v))
-    update(state,rows)
+    update(state,rows.filter(r=>!r.sideTab))
+    const tabs=new Map()
+    for (const row of rows.filter(r=>r.sideTab)) {
+      check(row.sidebarStamp===state.stamp,'Side tab plan changed')
+      const key='thread-tab-routes-v1:'+row.parent
+      const tabId='sidechat:'+row.id
+      const title=String(row.title).slice(0,180)
+      if (!tabs.has(key)) tabs.set(key,{routes:[],topology:{focusArea:'main',layoutMode:'split',
+        right:{activeTabId:tabId,open:true,tabIds:[]},rightPanelFullWidth:false,tabsHidden:false,tabTitles:{}},version:1})
+      const tab=tabs.get(key)
+      tab.routes.push({kind:'local-side-chat',params:{attached:true,conversationId:row.id,
+        sourceConversationId:row.parent,hostId:'local',title},payloadVersion:1,tabId})
+      tab.topology.right.tabIds.push(tabId)
+      tab.topology.tabTitles[tabId]=title
+    }
     const original=snapshot(db)
     const file=path.join(fs.mkdtempSync(path.join(home,'sidebar-recovery-')),'desktop.sqlite')
     db.prepare('VACUUM INTO ?').run(file)
@@ -158,6 +178,12 @@ function apply(home, rows, work) {
     try {
       check(read(db,home).stamp===state.stamp && snapshot(db)===original,'Desktop changed during repair')
       const write=db.prepare('INSERT INTO settings(scope,key,value) VALUES(?,?,?) ON CONFLICT(scope,key) DO UPDATE SET value=excluded.value')
+      for (const [key,tab] of tabs) {
+        const value=JSON.stringify(tab)
+        db.prepare("INSERT INTO settings(scope,key,value) VALUES('atom',?,?)").run(key,value)
+        check(db.prepare("SELECT value FROM settings WHERE scope='atom' AND key=?").get(key)?.value===value,
+          'Side tab verification failed')
+      }
       const expected=state.values.map(v=>JSON.stringify(v))
       for (const [i,key] of keys.entries()) {
         if (before[i]!==expected[i]) write.run(state.scopes[i],key,expected[i])

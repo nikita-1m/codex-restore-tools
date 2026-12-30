@@ -49,7 +49,12 @@ function catalog(root, label) {
       p.link = local[p.legacy]?.chatGptBacking?.projectId
     }
     const chats = new Map()
-    for (const t of state.prepare("SELECT id,name,cwd,project_id,attached_thread_parent_id parent,archived FROM threads WHERE thread_source='user'").all()) {
+    // Older desktop conversations have a NULL thread_source. Only include
+    // recognized interactive sources, never arbitrary subagent rows.
+    const legacy = state.prepare('PRAGMA table_info(threads)').all().some(c=>c.name==='source')
+      ? " OR (thread_source IS NULL AND source IN ('vscode','cli'))" : ''
+    const routes = new Map(prefs ? prefs.prepare("SELECT key,value FROM settings WHERE scope='atom' AND key LIKE 'thread-tab-routes-v1:%'").all().map(r=>[r.key,r.value]) : [])
+    for (const t of state.prepare("SELECT id,name,cwd,project_id,attached_thread_parent_id parent,archived FROM threads WHERE thread_source='user'"+legacy).all()) {
       if (!uuid.test(t.id)) continue
       const a = assignments[t.id]
       const matches = projects.filter(p=>(!t.project_id || t.project_id===p.id) &&
@@ -58,7 +63,7 @@ function catalog(root, label) {
       if (t.assigned && matches.length===1) t.project = matches[0]
       chats.set(t.id,t)
     }
-    return {projects,chats,desktop:sidebar.inspect(prefs,label==='target-' ? root : null)}
+    return {projects,chats,routes,desktop:sidebar.inspect(prefs,label==='target-' ? root : null)}
   } finally { state.close(); prefs?.close() }
 }
 function safeFolder(folder) {
@@ -100,6 +105,26 @@ for (const t of candidates.values()) {
   const project = owner?.project
   if (owner?.assigned && !project) { skip('Conflicting source assignments'); continue }
   if (cur.assigned && !cur.project) { skip('Unresolved host assignment'); continue }
+  // Standalone workspaces are not project registrations. Recreate only
+  // the conventional empty dated folder, never any incoming project files.
+  const workspace = /^[a-z]:\\Users\\[^\\]+\\Documents\\Codex\\(\d{4}-\d\d-\d\d)\\([a-z0-9_-]{1,100})$/i.exec(clean(t.cwd))
+  const claude = /^[a-z]:\\Users\\[^\\]+\\Documents\\Claude\\([^\\/:*?"<>|\x00-\x1f]+)$/i.exec(clean(t.cwd))
+  if (!project && !cur.assigned && !t.parent && (workspace || claude)) {
+    const parts=workspace ? ['Codex',workspace[1],workspace[2]] : ['Claude',claude[1]]
+    if (parts.some(p=>/[. ]$/.test(p) || /^(aux|prn|con|nul|com\d|lpt\d)(\.|$)/i.test(p))) {
+      skip('Invalid workspace component'); continue
+    }
+    const target=path.join(documents,...parts)
+    if (!eq(cur.cwd,t.cwd) && !eq(cur.cwd,target)) { skip('Keep changed workspace'); continue }
+    if (eq(cur.cwd,target) && safeFolder(target)) { row.status='Keep';continue }
+    if (!safeFolder(documents) || (claude && !safeFolder(target)) ||
+        parts.some((_,i)=>{const stat=fs.lstatSync(path.join(documents,...parts.slice(0,i+1)),{throwIfNoEntry:false});return stat && !stat.isDirectory()})) {
+      skip('Missing or linked workspace');continue
+    }
+    Object.assign(row,{status:'Repair',name:parts[0]+' workspace',root:target,move:true,
+      createWorkspace:!fs.existsSync(target),assign:false,create:false})
+    continue
+  }
   const name = project?.name
   const base = leaf(project?.roots[0] || t.cwd)
   if (!base || /[. ]$/.test(base) || !leaf(t.cwd)) { skip('Outside supported Documents/ChatGPT folders'); continue }
@@ -127,6 +152,22 @@ for (const t of candidates.values()) {
   row.assign = Boolean(project && !t.parent && !cur.assigned)
   row.move = !eq(cur.cwd,mapped)
   sidebar.plan(vm,host,project,dest,row)
+  if (phase && incoming.has(t.id) && incoming.has(t.parent) && vm.desktop && host.desktop &&
+      vm.desktop.owner===host.desktop.owner && !host.routes.has('thread-tab-routes-v1:'+t.parent)) {
+    const raw=vm.routes.get('thread-tab-routes-v1:'+t.parent)
+    if (raw) {
+      try {
+        const tab=JSON.parse(raw)
+        const route=tab.routes.find(r=>r.kind==='local-side-chat' && r.params?.attached===true &&
+          r.params.hostId==='local' && r.params.conversationId===t.id &&
+          r.params.sourceConversationId===t.parent && r.tabId==='sidechat:'+t.id)
+        if (tab.version===1 && route && tab.topology?.right?.open && tab.topology.right.tabIds.includes(route.tabId)) {
+          row.sideTab=true
+          row.sidebarStamp=host.desktop.stamp
+        }
+      } catch { row.sidebarWarning='Unsupported side tab layout' }
+    }
+  }
   row.status = row.assign || row.move || row.sidebarStamp ? 'Repair' : 'Keep'
 }
 for (const row of rows.filter(r=>r.parent && r.status==='Repair')) {

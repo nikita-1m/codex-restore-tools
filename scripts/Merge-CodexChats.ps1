@@ -685,6 +685,7 @@ try {
             $ready = @(foreach ($row in $repairs) {
                 $now = $fresh[$row.id]
                 if (!$now -or $now.status -ne 'Repair' -or $now.project -ne $row.project -or
+                    $now.sideTab -ne $row.sideTab -or $now.createWorkspace -ne $row.createWorkspace -or
                     $now.name -cne $row.name -or $now.parent -ne $row.parent -or
                     $now.currentProject -ne $row.currentProject -or $now.create -ne $row.create -or
                     $now.sidebarStamp -ne $row.sidebarStamp -or $now.pin -ne $row.pin -or

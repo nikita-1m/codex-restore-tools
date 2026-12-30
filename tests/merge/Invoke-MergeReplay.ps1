@@ -1,6 +1,6 @@
 # Test the command itself on selected rollout copies, never a live profile.
 param([Parameter(Mandatory)][string]$HostZip,[Parameter(Mandatory)][string]$BackupZip,
-      [Parameter(Mandatory)][guid[]]$ChatIds,[switch]$Repeat,[switch]$UseBackup,[switch]$FailChild,[switch]$RoundTrip,[switch]$Heartbeat)
+      [Parameter(Mandatory)][guid[]]$ChatIds,[switch]$Repeat,[switch]$UseBackup,[switch]$FailChild,[switch]$RoundTrip,[switch]$Heartbeat,[switch]$Workspace)
 $ErrorActionPreference='Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
 . "$repo\scripts\backup\VMware-Backup.ps1"
@@ -24,6 +24,10 @@ try {
         $zip=[IO.Compression.ZipFile]::OpenRead($file)
         try {
             foreach ($entry in $zip.Entries) {
+                if ($Workspace -and $part -eq 'vm' -and $entry.FullName -match '^Codex-home/state_5\.sqlite(-wal)?$') {
+                    $null=[IO.Directory]::CreateDirectory($out)
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,(Join-Path $out $entry.Name))
+                }
                 if ($entry.FullName -notmatch '^Codex-home/(sessions/\d{4}/\d\d/\d\d/rollout-[\dT-]+-([a-f0-9-]{36})(?:_[a-f0-9-]{36})?\.jsonl)$') { continue }
                 if ($Matches[2] -notin $ChatIds) { continue }
                 $dest=Join-Path $out $Matches[1]
@@ -37,6 +41,21 @@ try {
     # Other running desktop processes use unrelated homes. Scope this mock to the test process.
     function Get-Process {
         if ($env:CODEX_HOME -notin "$work\host","$work\guest" -or $env:CODEX_SQLITE_HOME -ne $env:CODEX_HOME) { throw 'Unexpected profile' }
+    }
+    if ($Workspace) {
+        $file="$work\scripts\projects\Project-Repair.ps1"
+        $text=[IO.File]::ReadAllText($file)
+        $docs=[IO.Directory]::CreateDirectory("$work\Documents").FullName
+        $original="[Environment]::GetFolderPath('MyDocuments')"
+        if (!$text.Contains($original)) {throw 'Cannot redirect Documents.'}
+        [IO.File]::WriteAllText($file,$text.Replace($original,"'"+$docs.Replace("'","''")+"'"),[Text.UTF8Encoding]::new($true))
+        $result=& "$work\scripts\Merge-CodexChats.ps1" -BackupPath $folder -Apply
+        $result | Write-Output
+        if (!($result -match 'Project repairs verified: 1 of 1') -or !(Test-Path "$docs\Codex\*\*")) {
+            throw 'Expected a verified standalone workspace'
+        }
+        'PASS workspace after index restart'
+        return
     }
     if ($Heartbeat) {
         $before=@(Get-ChildItem "$work\host\sessions" -Recurse -File | Get-FileHash | ForEach-Object Hash)

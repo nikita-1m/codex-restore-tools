@@ -53,6 +53,8 @@ function Show-ProjectChanges {
         if ($row.create -and $row.assign) { $action += ', create local project if missing' }
         if ($row.register) { $action += ', add to sidebar' }
         if ($row.pin) { $action += ', restore project pin' }
+        if ($row.createWorkspace) { $action += ', create empty workspace' }
+        if ($row.sideTab) { $action += ', reopen attached side tab' }
         if ($row.sidebarStamp) { $action += ', link in desktop' }
         if ($row.move -and (Split-Path $row.old -Leaf) -ne (Split-Path $row.root -Leaf)) { $action += ', folder name changes' }
         Write-Host "$($i+1). $($row.title) ($($row.id))"
@@ -96,6 +98,20 @@ function Invoke-NativeRepairs {
             if ($before.id -ne $id -or !(Test-SameDirectory $before.cwd $row.old) -or
                 $before.projectId -ne $row.currentProject -or $before.attachedToThreadId -ne $row.parent) {
                 throw "Chat $id changed. Stop and preview again."
+            }
+            if ($row.createWorkspace) {
+                $docs=[Environment]::GetFolderPath('MyDocuments')
+                $prefix=Join-Path $docs 'Codex\'
+                if (!$row.root.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or
+                    $row.root.Substring($prefix.Length) -notmatch '^\d{4}-\d\d-\d\d\\[a-z0-9_-]{1,100}$') {
+                    throw 'Unexpected workspace path.'
+                }
+                $p=$docs
+                foreach ($part in $row.root.Substring($docs.Length).TrimStart('\').Split('\')) {
+                    $p=Join-Path $p $part
+                    if (![IO.Directory]::Exists($p)) { $null=[IO.Directory]::CreateDirectory($p) }
+                    if ([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) { throw "Linked workspace: $p" }
+                }
             }
             $projectId=$row.project
             if ($row.assign -and $row.create) {
