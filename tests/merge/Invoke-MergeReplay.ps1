@@ -1,6 +1,6 @@
 # Test the command itself on selected rollout copies, never a live profile.
 param([Parameter(Mandatory)][string]$HostZip,[Parameter(Mandatory)][string]$BackupZip,
-      [Parameter(Mandatory)][guid[]]$ChatIds,[switch]$Repeat,[switch]$UseBackup,[switch]$FailChild,[switch]$RoundTrip,[switch]$Heartbeat,[switch]$Workspace)
+      [Parameter(Mandatory)][guid[]]$ChatIds,[switch]$Repeat,[switch]$UseBackup,[switch]$FailChild,[switch]$RoundTrip,[switch]$Heartbeat,[switch]$Workspace,[switch]$Combined)
 $ErrorActionPreference='Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
 . "$repo\scripts\backup\VMware-Backup.ps1"
@@ -23,6 +23,28 @@ try {
         $out=if($part -eq 'host'){$env:CODEX_HOME}else{"$folder\Codex-home"}
         $zip=[IO.Compression.ZipFile]::OpenRead($file)
         try {
+            if ($Combined) {
+                $metadata=[IO.Directory]::CreateDirectory("$work\$part-titles").FullName
+                foreach ($fileEntry in $zip.Entries) {
+                    if ($fileEntry.FullName -match '^Codex-home/(state_5\.sqlite(-wal)?|session_index\.jsonl)$') {
+                        [IO.Compression.ZipFileExtensions]::ExtractToFile($fileEntry,(Join-Path $metadata $fileEntry.Name))
+                    }
+                }
+                . "$work\scripts\chats\Codex-ChatVersions.ps1"
+                . "$work\scripts\chats\Chat-Titles.ps1"
+                . "$work\scripts\projects\Project-Repair.ps1"
+                function ConvertTo-WindowsFilePath($path) { return $path }
+                function Write-MergeWarning($message) { throw $message }
+                $titles=Get-SavedChatTitles $metadata $work
+                $null=[IO.Directory]::CreateDirectory($out)
+                foreach ($key in $ChatIds) {
+                    $name=$titles[$key.ToString()]
+                    if ($name) {
+                        @{id=$key.ToString();thread_name=$name} | ConvertTo-Json -Compress |
+                            Add-Content "$out\session_index.jsonl" -Encoding UTF8
+                    }
+                }
+            }
             foreach ($entry in $zip.Entries) {
                 if ($Workspace -and $part -eq 'vm' -and $entry.FullName -match '^Codex-home/state_5\.sqlite(-wal)?$') {
                     $null=[IO.Directory]::CreateDirectory($out)
@@ -41,6 +63,15 @@ try {
     # Other running desktop processes use unrelated homes. Scope this mock to the test process.
     function Get-Process {
         if ($env:CODEX_HOME -notin "$work\host","$work\guest" -or $env:CODEX_SQLITE_HOME -ne $env:CODEX_HOME) { throw 'Unexpected profile' }
+    }
+    if ($Combined) {
+        # T1 through T7 in order, followed by the host-only control.
+        if ($ChatIds.Count -ne 8) { throw 'Expected seven scenarios and one control' }
+        $controlPaths=@(foreach ($key in $ChatIds[6],$ChatIds[7]) {
+            (Get-ChildItem "$work\host\sessions" -Recurse -Filter "*-$key.jsonl").FullName
+        })
+        if ($controlPaths.Count -ne 2) { throw 'Missing local controls' }
+        $beforeHashes=@(Get-FileHash -LiteralPath $controlPaths | ForEach-Object Hash)
     }
     if ($Workspace) {
         $file="$work\scripts\projects\Project-Repair.ps1"
@@ -154,9 +185,17 @@ try {
         if (!($result -match 'CHAT MERGE COMPLETE.*Extended: 0\. Replaced: 1\.')) { throw 'Incorrect replacement summary' }
         if ($answers.Count) { throw 'Conflict replacement was not confirmed.' }
     } else {
-        & "$work\scripts\Merge-CodexChats.ps1" -BackupPath $folder -Apply -SkipProjectRepair
+        $result=& "$work\scripts\Merge-CodexChats.ps1" -BackupPath $folder -Apply -SkipProjectRepair
+        $result | Write-Output
+    }
+    if ($Combined) {
+        if (!($result -match 'CHAT MERGE COMPLETE.*Extended: 2\. Replaced: 0\. Imported: 5\.')) { throw 'Unexpected combined results' }
+        $afterHashes=@(Get-FileHash -LiteralPath $controlPaths | ForEach-Object Hash)
+        if (Compare-Object $beforeHashes $afterHashes) { throw 'Local control files changed' }
+        'PASS original host branch and host-only conversation unchanged'
     }
     foreach ($id in $ChatIds) {
+        if ($Combined -and $id -eq $ChatIds[6]) { continue }
         foreach ($entry in Get-ChildItem "$folder\Codex-home\sessions" -Recurse -Filter "*-$id*.jsonl") {
             $path=$entry.FullName.Replace("$folder\Codex-home","$work\host")
             # The live index can append thread settings while importing a new side chat.
