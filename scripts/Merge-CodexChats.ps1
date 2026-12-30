@@ -24,6 +24,7 @@ if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
 . "$PSScriptRoot/shared/Operation-Recovery.ps1"
 . "$PSScriptRoot/chats/History-Recovery.ps1"
 . "$PSScriptRoot/chats/Chat-Extensions.ps1"
+. "$PSScriptRoot/chats/Chat-Groups.ps1"
 . "$PSScriptRoot/chats/Chat-Conflicts.ps1"
 
 . "$PSScriptRoot/projects/Project-Repair.ps1"
@@ -490,6 +491,23 @@ try {
     $replaced=0
     $failedIds=@{}
     $failed=$plan.Skipped
+    $allAdded=@{}
+    $groups=@(Get-ChatGroups $changes)
+    $groupNumber=0
+    foreach ($group in $groups) {
+        $groupNumber++
+        $changes=$group.Items
+        $extensions=@($changes | Where-Object { $_.Action -in 'Extend','Replace' })
+        $checkpoint=$null
+        $added=@{}
+        $priorFailed=$failed
+        $priorExtended=$extended
+        $priorReplaced=$replaced
+        Assert-MergeAppClosed
+        Write-MergeStatus "Merging group $groupNumber of $($groups.Count) ($($changes.Count) chats)"
+        if ($changes.Count -gt 1) { $checkpoint=New-GroupCheckpoint $codexRoot $changes $run }
+        try {
+            try {
     foreach ($extension in $extensions) {
         try {
             $dependents = @($changes | Where-Object {
@@ -622,12 +640,42 @@ try {
             }
         }
     }
+            } finally {
+                if ($index) { Stop-CodexChatIndex $index; $index=$null }
+            }
+            if ($checkpoint) {
+                if ($failed -ne $priorFailed) { throw 'One or more related chats failed verification.' }
+                Complete-RecoveryRecord $checkpoint
+            }
+            foreach ($id in $added.Keys) { $allAdded[$id]=$added[$id] }
+        } catch {
+            if (!$checkpoint -or $index) { throw }
+            $groupError=$_.Exception.Message
+            Assert-MergeAppClosed
+            if (@(Get-RecoveryRecords | Where-Object { $_.Kind -eq 'History' -and $_.State -eq 'Ready' }).Count) { throw }
+            Set-GroupRollbackReady $checkpoint
+            Undo-ChatGroup $checkpoint
+            foreach ($item in $group.Items) {
+                $receipt=Join-Path $pendingRoot $item.Id
+                $done=Join-Path $scratch "complete-$($item.Id)"
+                if ($item.PendingDirectory -and [IO.Directory]::Exists($done)) {
+                    [IO.Directory]::Move($done,$receipt)
+                } elseif (!$item.PendingDirectory -and [IO.Directory]::Exists($receipt)) {
+                    [IO.Directory]::Move($receipt,(Join-Path $scratch "rollback-$($item.Id)"))
+                }
+            }
+            $failed=$priorFailed+$group.Items.Count
+            $extended=$priorExtended
+            $replaced=$priorReplaced
+            Write-MergeWarning "Rolled back group $groupNumber. $groupError"
+        }
+    }
+    $added=$allAdded
     if ($repairs.Count) {
         # Close the writer before copying the catalog. Keep the original merge lock
         # until verification finishes. Never expand the scope beyond the confirmed rows.
         try {
-            Stop-CodexChatIndex $index
-            $index = $null
+            if ($index) { Stop-CodexChatIndex $index; $index=$null }
             $verifiedImports = @($incoming | Where-Object { $added.ContainsKey($_.id) })
             $fresh = @{}
             if ($verifiedImports.Count) {
@@ -663,6 +711,7 @@ try {
     Complete-RecoveryRecord $mergeRecord
     if (!$failed) {
         Clear-PreviousRecovery Merge $run
+        Clear-PreviousRecovery Group $run
         if ($extended -or $replaced) { Clear-PreviousRecovery History $run }
     }
     if ($failed) {

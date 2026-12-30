@@ -18,17 +18,23 @@ function Show-RecoveryMenu([switch]$Automatic) {
             if (![int]::TryParse($answer,[ref]$n) -or $n -lt 1 -or $n -gt $items.Count) { continue }
             $item=$items[$n-1]
             Show-MenuHeader "$($item.Kind) RECOVERY"
-            $item.Data | ConvertTo-Json -Depth 6 | Write-Host
+            if ($item.Kind -eq 'Group') {
+                Write-Host "Profile: $($item.Data.Root)"
+                Write-Host "Related conversations: $($item.Data.Ids.Count)   Checkpoint files: $($item.Data.Files.Count)"
+                Write-Host "Recovery path: $(Join-Path (Get-RecoveryRoot) $item.Id)"
+                if ($item.State -eq 'Pending') { Write-Warning 'No verified after-image. Review the checkpoint and merge log before acknowledging.' }
+            } else { $item.Data | ConvertTo-Json -Depth 6 | Write-Host }
             if ($item.State -in 'Completed','Reverted','Reviewed') {
                 Write-Host 'Removing this local record also removes its saved rollback file, if any.'
                 Write-Host 'Backups and previous restore folders stay in place.'
                 if ((Read-Host 'Remove this record? [y/N]') -eq 'Y') { Remove-FinishedRecord $item }
-            } elseif ($item.Kind -in 'Restore','History' -and $item.State -eq 'Ready') {
+            } elseif ($item.Kind -in 'Restore','History','Group' -and $item.State -eq 'Ready') {
                 Write-Host 'Close Codex first. Restore rollback keeps displaced folders under their staging names.'
                 if ((Read-Host 'Roll back this unfinished operation? [y/N]') -eq 'Y') {
                     try {
                         if (Get-Process -Name Codex,ChatGPT -ErrorAction SilentlyContinue) { throw 'Close Codex and ChatGPT.' }
                         if ($item.Kind -eq 'Restore') { Undo-InterruptedRestore $item }
+                        elseif ($item.Kind -eq 'Group') { Undo-ChatGroup $item }
                         else { Undo-HistoryChange $item }
                         Write-Host 'Rollback verified.'
                     } catch { Write-Warning $_.Exception.Message }

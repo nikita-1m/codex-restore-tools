@@ -1,6 +1,6 @@
 # Test the command itself on selected rollout copies, never a live profile.
 param([Parameter(Mandatory)][string]$HostZip,[Parameter(Mandatory)][string]$BackupZip,
-      [Parameter(Mandatory)][guid[]]$ChatIds,[switch]$Repeat,[switch]$UseBackup)
+      [Parameter(Mandatory)][guid[]]$ChatIds,[switch]$Repeat,[switch]$UseBackup,[switch]$FailChild)
 $ErrorActionPreference='Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
 . "$repo\scripts\backup\VMware-Backup.ps1"
@@ -37,6 +37,36 @@ try {
     function Get-Process {
         if ($env:CODEX_HOME -ne "$work\host" -or $env:CODEX_SQLITE_HOME -ne "$work\host") { throw 'Unexpected profile' }
     }
+    if ($FailChild) {
+        # Inject only into the disposable copy after a child has reached the index.
+        $scriptPath="$work\scripts\Merge-CodexChats.ps1"
+        $scriptText=[IO.File]::ReadAllText($scriptPath)
+        $anchor='$added[$id] = $change'
+        if (!$scriptText.Contains($anchor)) { throw 'No fault injection point.' }
+        $fault='if ($change.ParentId -and $i -eq 1) { throw "Injected child failure" }; '
+        [IO.File]::WriteAllText($scriptPath,$scriptText.Replace($anchor,$fault+$anchor),[Text.UTF8Encoding]::new($true))
+        function Read-FixtureFiles {
+            Get-ChildItem "$work\host\sessions" -Recurse -File | Sort-Object Name |
+                ForEach-Object { $_.Name + (Get-FileHash $_.FullName).Hash }
+        }
+        $original=@(Read-FixtureFiles)
+        $out=& $scriptPath -BackupPath $folder -Apply -SkipProjectRepair 3>&1
+        if (!($out -match 'Injected child failure') -or !($out -match 'Rolled back group') -or
+            (Compare-Object $original @(Read-FixtureFiles)) -or (Test-Path "$work\host\state_5.sqlite")) {
+            "Warnings: $(@($out | Where-Object { "$_" -match 'Injected child failure|Rolled back group' }).Count) DB: $(Test-Path "$work\host\state_5.sqlite")"
+            Compare-Object $original @(Read-FixtureFiles) | Format-Table | Out-String
+            foreach ($f in Get-ChildItem "$work\host\sessions" -Recurse -Filter '*.jsonl') {
+                $head=(Get-Content $f.FullName -First 1 | ConvertFrom-Json).payload
+                if ($head.id -notin $ChatIds) {
+                    "$($f.Name) $($f.Length) id=$($head.id) session=$($head.session_id) parent=$($head.parent_thread_id) fork=$($head.forked_from_id) base=$($head.history_base.thread_id) src=$($head.thread_source) attached=$($head.attached_thread)"
+                }
+            }
+            $out | Write-Output
+            throw 'Rollback mismatch'
+        }
+        'PASS rollback following live child import'
+        return
+    }
     if ($UseBackup) {
         $answers=[Collections.Generic.Queue[string]]::new()
         foreach ($answer in '1','X','D','B','Y') { $answers.Enqueue($answer) }
@@ -65,6 +95,9 @@ try {
         if ($output -notcontains 'No chat versions to merge.' -or ($output -match 'requires review')) { throw 'Repeat was not a no-op' }
         Write-Output 'PASS repeat merge'
     }
+} catch {
+    Write-Output $_.ScriptStackTrace
+    throw
 } finally {
     $env:CODEX_HOME=$oldHome
     $env:CODEX_SQLITE_HOME=$oldDb

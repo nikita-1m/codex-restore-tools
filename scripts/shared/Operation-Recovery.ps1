@@ -61,7 +61,7 @@ function Remove-FinishedRecord($Record) {
     $files = @(Get-ChildItem -LiteralPath $dir -Force)
     foreach ($file in $files) {
         if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-            $file.Name -notmatch '^(recovery\.json|original\.bin|[0-9a-f]{32}\.tmp(\.old)?)$') {
+            $file.Name -notmatch '^(recovery\.json|original\.bin|\d+\.bin|[0-9a-f]{32}\.tmp(\.old)?)$') {
             throw "Unexpected recovery file: $file"
         }
     }
