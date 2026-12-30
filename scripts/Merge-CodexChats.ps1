@@ -377,7 +377,7 @@ try {
     $warningTitles = Get-ChatWarningTitles @($codexRoot, $source)
     $backupTitles = Get-SavedChatTitles $source $scratch
     $localTitles = Get-SavedChatTitles $codexRoot $scratch
-    $plan = New-CodexChatMergePlan $codexRoot $currentChats $backupChats $scratch $warningTitles $backupTitles $options $pending
+    $plan = New-CodexChatMergePlan $codexRoot $currentChats $backupChats $scratch $warningTitles $backupTitles $options $pending $source
     if ($interactive -and !(Resolve-MergeConflicts $plan $currentChats $backupChats $localTitles $backupTitles $selected.Origin $scratch)) {
         Write-MergeStatus 'Chat merge canceled.'
         return

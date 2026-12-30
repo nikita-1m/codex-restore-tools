@@ -407,8 +407,54 @@ function Assert-ChatRequirements {
     }
 }
 
+# Ignore only confirmed background tails. Never discard text or a user action
+# (including an image-only user turn) on either side of a divergence.
+function Test-HeartbeatDifference($Left,$Right) {
+    $common=0
+    while ($common -lt [Math]::Min($Left.Turns.Count,$Right.Turns.Count) -and
+        $Left.Turns[$common] -ceq $Right.Turns[$common]) { $common++ }
+    if (!$common) { return $false }
+    $different=$false
+    foreach ($version in $Left,$Right) {
+        if ($version.Messages.Count -ne $version.Turns.Count) { return $false }
+        for ($n=$common; $n -lt $version.Turns.Count; $n++) {
+            if (!$version.Messages[$n].Heartbeat) { return $false }
+            $different=$true
+        }
+    }
+    return $different
+}
+
+function Test-HeartbeatTurn($Turn) {
+    if ($Turn.status -ne 'completed') { return $false }
+    $found=$false
+    foreach ($item in $Turn.items) {
+        if ($item.type -eq 'userMessage') { return $false }
+        if ($item.type -eq 'agentMessage') {
+            if ($item.text -notmatch '^\s*<heartbeat>\s*<automation_id>[0-9a-f-]{36}</automation_id>[\s\S]*</heartbeat>\s*$') { return $false }
+            $found=$true
+        }
+    }
+    return $found
+}
+
+function Get-SourceBranches($Source,$BackupChats) {
+    $map=@{}
+    $path=Join-Path $Source 'chat-merge-versions'
+    if ($Source -and (Test-Path -LiteralPath $path -PathType Container)) {
+        foreach ($dir in Get-ChildItem -LiteralPath $path -Directory) {
+            if (!$BackupChats.ContainsKey($dir.Name) -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            foreach ($id in Get-RegisteredChatVersions $Source $dir.Name $BackupChats) {
+                if ($map.ContainsKey($id)) { throw 'Ambiguous incoming version receipt.' }
+                $map[$id]=$dir.Name
+            }
+        }
+    }
+    return $map
+}
+
 function New-CodexChatMergePlan {
-    param([string]$Root, $CurrentChats, $BackupChats, [string]$Scratch, $WarningTitles, $BackupTitles, $Options, $Pending)
+    param([string]$Root, $CurrentChats, $BackupChats, [string]$Scratch, $WarningTitles, $BackupTitles, $Options, $Pending, $SourceRoot)
 
     Assert-MergeAppClosed
     $current = New-ChatVersionContext (Join-Path $Scratch 'current') $CurrentChats
@@ -419,6 +465,8 @@ function New-CodexChatMergePlan {
     $plan = New-Object 'System.Collections.Generic.List[object]'
     $excluded = @{ Guardian = 0; Subagent = 0; Side = 0; EmptySide = 0 }
     $skipped = 0
+    $branches=Get-SourceBranches $SourceRoot $BackupChats
+    $automation=0
     try {
         $reviewed = 0
         foreach ($id in $BackupChats.Keys | Sort-Object) {
@@ -476,6 +524,16 @@ function New-CodexChatMergePlan {
                     continue
                 }
                 if (!$CurrentChats.ContainsKey($id)) {
+                    # A branch can already be present under its original ID on the
+                    # machine it came from. Verify contents before suppressing it.
+                    if ($branches.ContainsKey($id) -and $CurrentChats.ContainsKey($branches[$id]) -and $category -eq 'Main') {
+                        $incoming=Get-ChatVersion $backup $id
+                        $localOriginal=Get-ChatVersion $current $branches[$id]
+                        if ((Get-ChatVersionRelationship $localOriginal.Turns $incoming.Turns) -eq 'CurrentContainsBackup') {
+                            Write-MergeLog "Already present under original ID: $id"
+                            continue
+                        }
+                    }
                     if ($requirements.Count -and !$incoming) { $incoming = Get-ChatVersion $backup $id }
                     $plan.Add([pscustomobject]@{
                         Id = $id; OriginalId = $id; Action = 'Add'; Entries = $backupEntries
@@ -491,6 +549,7 @@ function New-CodexChatMergePlan {
                 if ($parentId) {
                     $existing = Get-ChatVersion $current $id
                     if ($existing.ParentId -ne $parentId) { throw 'Side chat parent differs.' }
+                    if (Test-HeartbeatDifference $existing $incoming) { $automation++; continue }
                     $sideRelation=Get-ChatVersionRelationship $existing.Turns $incoming.Turns
                     if ($sideRelation -eq 'CurrentContainsBackup') { continue }
                     if ($sideRelation -ne 'BackupExtends') { throw 'Divergent side chat preserved for review.' }
@@ -512,6 +571,9 @@ function New-CodexChatMergePlan {
                 $contained = $false
                 foreach ($other in @($id) + @(Get-RegisteredChatVersions $Root $id $CurrentChats)) {
                     $existing = Get-ChatVersion $current $other
+                    if ($other -eq $id -and (Test-HeartbeatDifference $existing $incoming)) {
+                        $automation++; $contained=$true; break
+                    }
                     $relation = Get-ChatVersionRelationship $existing.Turns $incoming.Turns
                     if ($relation -eq 'CurrentContainsBackup') {
                         $contained = $true
@@ -559,6 +621,7 @@ function New-CodexChatMergePlan {
             }
         }
     }
+    if ($automation) { Write-Host "Preserved $automation chats with only background heartbeat differences." }
     return [pscustomobject]@{ Changes = $plan.ToArray(); Skipped = $skipped; Excluded = $excluded }
 }
 
@@ -625,7 +688,7 @@ function Get-CodexVersionTurns {
                         }
                     }
                 })
-                $Messages.Add([pscustomobject]@{Text=($texts -join ' ');Time=$turn.startedAt})
+                $Messages.Add([pscustomobject]@{Text=($texts -join ' ');Time=$turn.startedAt;Heartbeat=(Test-HeartbeatTurn $turn)})
             }
             $items = @(foreach ($item in $turn.items) {
                 $content = [ordered]@{}

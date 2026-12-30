@@ -1,6 +1,6 @@
 # Test the command itself on selected rollout copies, never a live profile.
 param([Parameter(Mandatory)][string]$HostZip,[Parameter(Mandatory)][string]$BackupZip,
-      [Parameter(Mandatory)][guid[]]$ChatIds,[switch]$Repeat,[switch]$UseBackup,[switch]$FailChild)
+      [Parameter(Mandatory)][guid[]]$ChatIds,[switch]$Repeat,[switch]$UseBackup,[switch]$FailChild,[switch]$RoundTrip,[switch]$Heartbeat)
 $ErrorActionPreference='Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
 . "$repo\scripts\backup\VMware-Backup.ps1"
@@ -9,6 +9,7 @@ $oldHome=$env:CODEX_HOME
 $oldDb=$env:CODEX_SQLITE_HOME
 $oldLocal=$env:LOCALAPPDATA
 $oldPath=$env:Path
+$oldMachine=$env:COMPUTERNAME
 try {
     $env:CODEX_HOME=$env:CODEX_SQLITE_HOME="$work\host"
     $env:LOCALAPPDATA="$work\local"
@@ -35,7 +36,65 @@ try {
     'BACKUP VERIFIED','SHA256 required','Computer: VM' | Set-Content "$folder\VERIFIED.txt"
     # Other running desktop processes use unrelated homes. Scope this mock to the test process.
     function Get-Process {
-        if ($env:CODEX_HOME -ne "$work\host" -or $env:CODEX_SQLITE_HOME -ne "$work\host") { throw 'Unexpected profile' }
+        if ($env:CODEX_HOME -notin "$work\host","$work\guest" -or $env:CODEX_SQLITE_HOME -ne $env:CODEX_HOME) { throw 'Unexpected profile' }
+    }
+    if ($Heartbeat) {
+        $before=@(Get-ChildItem "$work\host\sessions" -Recurse -File | Get-FileHash | ForEach-Object Hash)
+        $result=& "$work\scripts\Merge-CodexChats.ps1" -BackupPath $folder -SkipProjectRepair 6>&1
+        $after=@(Get-ChildItem "$work\host\sessions" -Recurse -File | Get-FileHash | ForEach-Object Hash)
+        if (!($result -match 'background heartbeat') -or (Compare-Object $before $after)) {
+            $result | Write-Output
+            throw 'Heartbeat detection failed'
+        }
+        'PASS heartbeat-only divergence preserved'
+        return
+    }
+    if ($RoundTrip) {
+        if ($ChatIds.Count -ne 1) { throw 'Use one diverging main chat for -RoundTrip.' }
+        $original=$ChatIds[0].ToString()
+        $line=@{id=$original;thread_name='Sample project chat'} | ConvertTo-Json -Compress
+        foreach ($copy in "$work\host","$folder\Codex-home") {
+            $line | Set-Content "$copy\session_index.jsonl" -Encoding UTF8
+        }
+        Copy-Item "$folder\Codex-home" "$work\guest" -Recurse
+        Get-BackupInventory $folder | Set-Content "$folder\SHA256.txt" -Encoding UTF8
+        function Assert-TwoVersions($Profile) {
+            $ids=@(foreach ($file in Get-ChildItem "$Profile\sessions" -Recurse -Filter '*.jsonl') {
+                $h=(Get-Content $file.FullName -First 1 -Encoding UTF8 | ConvertFrom-Json).payload
+                if ($h.thread_source -eq 'user') { $h.id }
+            })
+            $saved=@{}
+            foreach ($line in Get-Content "$Profile\session_index.jsonl" -Encoding UTF8) {
+                $row=$line | ConvertFrom-Json
+                if ($row.id -in $ids) { $saved[$row.id]=$row.thread_name }
+            }
+            if ($ids.Count -ne 2 -or $original -notin $ids -or
+                '[HOSTPC] Sample project chat' -notin $saved.Values -or '[VM] Sample project chat' -notin $saved.Values) {
+                throw "Expected two labelled histories, got $($ids.Count) chats and $($saved.Values -join ', ')"
+            }
+        }
+        $env:COMPUTERNAME='HOSTPC'
+        & "$work\scripts\Merge-CodexChats.ps1" -BackupPath $folder -Apply -SkipProjectRepair
+        Assert-TwoVersions "$work\host"
+        foreach ($machine in 'VM','HOSTPC') {
+            $origin=$env:COMPUTERNAME
+            $snap="$work\20260102-1200-$origin"
+            $null=[IO.Directory]::CreateDirectory("$snap\Codex-home")
+            foreach ($name in 'sessions','chat-merge-versions','session_index.jsonl') {
+                Copy-Item "$env:CODEX_HOME\$name" "$snap\Codex-home" -Recurse
+            }
+            Get-BackupInventory $snap | Set-Content "$snap\SHA256.txt" -Encoding UTF8
+            'BACKUP VERIFIED','SHA256 required',"Computer: $origin" | Set-Content "$snap\VERIFIED.txt" -Encoding UTF8
+            $env:COMPUTERNAME=$machine
+            $env:CODEX_HOME=if($machine -eq 'VM'){"$work\guest"}else{"$work\host"}
+            $env:CODEX_SQLITE_HOME=$env:CODEX_HOME
+            $out=& "$work\scripts\Merge-CodexChats.ps1" -BackupPath $snap -Apply -SkipProjectRepair
+            $out | Write-Output
+            Assert-TwoVersions $env:CODEX_HOME
+            if ($machine -eq 'HOSTPC' -and $out -notcontains 'No chat versions to merge.') { throw 'Duplicate on return trip' }
+        }
+        'PASS host to VM to host with two labelled histories'
+        return
     }
     if ($FailChild) {
         # Inject only into the disposable copy after a child has reached the index.
@@ -103,5 +162,6 @@ try {
     $env:CODEX_SQLITE_HOME=$oldDb
     $env:LOCALAPPDATA=$oldLocal
     $env:Path=$oldPath
+    $env:COMPUTERNAME=$oldMachine
     Remove-BackupWorkspace $work
 }
