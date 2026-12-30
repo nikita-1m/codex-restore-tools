@@ -11,6 +11,9 @@ if ($Mode -eq '/preview') {
 [IO.Directory]::CreateDirectory($root) | Out-Null
 . "$PSScriptRoot/Launcher-UI.ps1"
 . "$scriptsRoot/backup/DirectZip.ps1"
+. "$scriptsRoot/shared/Operation-Recovery.ps1"
+. "$PSScriptRoot/Recovery-UI.ps1"
+Show-RecoveryMenu -Automatic
 Request-ZipCleanup $root
 while ($true) {
     Show-MenuHeader 'MAIN MENU'
@@ -23,16 +26,18 @@ while ($true) {
     Write-MenuItem P 'Repair projects after merge'
     Write-MenuItem V 'Verify a backup'
     Write-MenuItem O 'Open backups folder'
+    Write-MenuItem U 'Recovery'
     Write-MenuItem Q 'Quit'
     Write-Host
     Write-Host 'Close ChatGPT and Codex before backup, restore or merge.' -ForegroundColor Yellow
-    $key = Read-MenuKey BRCPVOQ
+    $key = Read-MenuKey BRCPVOUQ
+    if ($key -eq 'U') { Show-RecoveryMenu; continue }
     if ($key -eq 'B') {
         do {
             $state = @{ Path = $null }
             $failure = $null
             try {
-                & "$scriptsRoot\Backup-Codex.ps1" -BackupRoot $root -MenuState $state
+                Invoke-TrackedOperation Backup { & "$scriptsRoot\Backup-Codex.ps1" -BackupRoot $root -MenuState $state }
             } catch { $failure = Get-BackupFailureMessage $_.Exception }
             if (!$state.Path -and !$failure) { break }
             $next = Show-BackupResult $state $failure
@@ -51,11 +56,11 @@ while ($true) {
         switch ($key) {
             R { & "$scriptsRoot\Restore-Codex.ps1" -BackupRoot $root -ChooseBackup -InteractiveProgress }
             C { & "$scriptsRoot\Merge-CodexChats.ps1" -BackupRoot $root }
-            P { & "$scriptsRoot\Repair-CodexProjects.ps1" -BackupRoot $root }
-            V { & "$scriptsRoot\Verify-Codex.ps1" -BackupRoot $root -InteractiveProgress }
+            P { Invoke-TrackedOperation Repair { & "$scriptsRoot\Repair-CodexProjects.ps1" -BackupRoot $root } }
+            V { Invoke-TrackedOperation Verify { & "$scriptsRoot\Verify-Codex.ps1" -BackupRoot $root -InteractiveProgress } }
         }
     } catch {
-        if ($key -notin 'R','V') { throw }
+        # Keep the recovery menu accessible after an operation fails.
         Show-MenuHeader "$($titles[$key]) FAILED" Red
         Write-Host $_.Exception.GetBaseException().Message -ForegroundColor Red
     }

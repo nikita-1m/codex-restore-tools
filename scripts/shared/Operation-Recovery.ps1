@@ -79,6 +79,37 @@ function Clear-PreviousRecovery([string]$Kind,[string]$Run) {
     }
 }
 
+
+function Undo-InterruptedRestore($Record) {
+    if ($Record.Kind -ne 'Restore' -or $Record.State -ne 'Ready') { throw 'Unexpected restore recovery state.' }
+    $rows = @($Record.Data.Folders)
+    [array]::Reverse($rows)
+    foreach ($row in $rows) {
+        $target = $row.Target
+        $parent = Split-Path $target
+        if (!$parent -or (Split-Path $row.Previous) -ne $parent -or (Split-Path $row.Stage) -ne $parent -or
+            $row.Previous -notmatch ('^'+[regex]::Escape($target)+'\.before-codex-restore-\d{8}-\d{6}-[a-f0-9]{8}$') -or
+            (Split-Path $row.Stage -Leaf) -notmatch '^\.cr-\d{8}-\d{6}-[a-f0-9]{8}-[a-f0-9]{8}$') {
+            throw 'Invalid restore paths. Keep all recovery files.'
+        }
+        foreach ($path in $target,$row.Stage,$row.Previous) {
+            if ((Test-Path -LiteralPath $path) -and
+                ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint)) { throw "Linked path: $path" }
+        }
+        $saved = [IO.Directory]::Exists($row.Previous)
+        if ($saved -or !$row.Existed) {
+            if ([IO.Directory]::Exists($target)) {
+                [IO.Directory]::Move($target,$row.Stage)
+            }
+            if ($saved) { [IO.Directory]::Move($row.Previous,$target) }
+        }
+        if ($row.Existed -ne [IO.Directory]::Exists($target) -or ![IO.Directory]::Exists($row.Stage)) {
+            throw "Unexpected folder state. Review $target and $($row.Stage)."
+        }
+    }
+    Complete-RecoveryRecord $Record Reverted
+}
+
 function Assert-NoPendingRecovery {
     $pending = @(Get-RecoveryRecords | Where-Object { $_.State -in 'Pending','Ready' -and $_.Kind -notin 'Backup','Verify' })
     if ($pending.Count) { throw 'An interrupted operation needs review. Open Recovery in the launcher.' }

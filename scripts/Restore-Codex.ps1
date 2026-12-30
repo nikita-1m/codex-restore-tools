@@ -50,6 +50,8 @@ $homeFolder = $selectedBackup.HomeFolder
 
 . "$PSScriptRoot/backup/VMware-Backup.ps1"
 . "$PSScriptRoot/projects/RestorePaths.ps1"
+. "$PSScriptRoot/shared/Operation-Recovery.ps1"
+$restoreLease = $null
 $staged = @()
 $workspace = $null
 $contents = $backup.FullName
@@ -214,7 +216,14 @@ try {
         } catch { $report = $null; Write-Warning 'Could not save the list of unavailable folders.' }
     }
     Show-RestoreStep 'Activating restored folders'
+    $restoreLease = Enter-RecoveryLock
+    Assert-NoPendingRecovery
     Assert-AppClosed
+    $rows = @(foreach ($item in $plan) {
+        @{Target=$item.Target; Previous=$item.Previous; Stage=$item.Stage; Existed=[IO.Directory]::Exists($item.Target)}
+    })
+    $journal = New-RecoveryRecord Restore @{Folders=$rows} $id
+    Complete-RecoveryRecord $journal Ready
     try {
         foreach ($item in $plan) {
             if (!$InteractiveProgress) { Write-Host "Activating $($item.Target)..." }
@@ -245,8 +254,11 @@ try {
             $staged = @()
             throw "Restore failed: $($restoreError.Exception.Message). Recovery needs attention: $($recoveryErrors -join '; ')"
         }
+        Complete-RecoveryRecord $journal Reverted
         throw "Restore failed. Original folders are back in place. $($restoreError.Exception.Message)"
     }
+    Complete-RecoveryRecord $journal
+    Clear-PreviousRecovery Restore $id
 
     if ($InteractiveProgress) {
         $state.Timer.Stop()
@@ -264,6 +276,7 @@ try {
     }
     Write-Output 'RESTORE COMPLETE. Open ChatGPT and check a recent local chat and its project files.'
 } finally {
+    if ($restoreLease) { $restoreLease.Dispose() }
     foreach ($item in $staged) {
         if (Test-Path -LiteralPath $item.Stage -PathType Container) {
             Remove-OperationDirectory $item.Stage $item.Parent Restore

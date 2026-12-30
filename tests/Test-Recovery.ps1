@@ -20,6 +20,20 @@ try {
         try { Remove-FinishedRecord $item; throw 'Deleted pending record' }
         catch { if ($_ -notmatch 'must be preserved') { throw } }
         Complete-RecoveryRecord $item Reverted
+        $target="$work\sample"
+        $prior="$target.before-codex-restore-20261230-123456-12345678"
+        $stage="$work\.cr-20261230-123456-12345678-87654321"
+        $null = [IO.Directory]::CreateDirectory($prior)
+        $null = [IO.Directory]::CreateDirectory($target)
+        [IO.File]::WriteAllText("$prior\original",'old')
+        [IO.File]::WriteAllText("$target\recent",'new')
+        $row = @{Target=$target;Previous=$prior;Stage=$stage;Existed=$true}
+        $item=New-RecoveryRecord Restore @{Folders=@($row)}
+        Complete-RecoveryRecord $item Ready
+        Undo-InterruptedRestore (Get-RecoveryRecords | Where-Object Kind -eq Restore)
+        if (!(Test-Path "$target\original") -or !(Test-Path "$stage\recent")) { throw 'Restore rollback lost data' }
+        # Simulate a second interruption immediately after the old folder was put back.
+        Undo-InterruptedRestore $item
         Assert-NoPendingRecovery
     } finally { $lock.Dispose() }
 } finally { Remove-BackupWorkspace $work }
