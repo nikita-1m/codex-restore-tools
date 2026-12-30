@@ -26,7 +26,12 @@ function Invoke-ChatExtension($Change,$Root,$Scratch,$Run) {
     Assert-MergeAppClosed
     $live=Get-CodexChatFiles $Root
     Assert-ChatRequirements $Change.Requirements $live $Scratch
-    $update=Get-StrictHistoryUpdate $live[$Change.Id] $Change.Entries
+    if ($Change.Action -eq 'Replace') {
+        $update=Get-ReplacementPlan $Change.Id $live @{$Change.Id=$Change.Entries} $Scratch
+        if ($update.Incompatible) { throw 'New dependent history prevents replacement.' }
+    } else {
+        $update=Get-StrictHistoryUpdate $live[$Change.Id] $Change.Entries
+    }
     foreach ($field in 'Path','Before','After') {
         if ($update[$field] -ne $Change.Update[$field]) { throw 'Chat changed after preview.' }
     }

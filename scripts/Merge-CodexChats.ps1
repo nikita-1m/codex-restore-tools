@@ -24,6 +24,7 @@ if (!$PSBoundParameters.ContainsKey('BackupRoot')) {
 . "$PSScriptRoot/shared/Operation-Recovery.ps1"
 . "$PSScriptRoot/chats/History-Recovery.ps1"
 . "$PSScriptRoot/chats/Chat-Extensions.ps1"
+. "$PSScriptRoot/chats/Chat-Conflicts.ps1"
 
 . "$PSScriptRoot/projects/Project-Repair.ps1"
 
@@ -251,6 +252,7 @@ function Save-PendingChatImport {
         Superseded = @($Change.Superseded)
         Name = $Change.Name
         HostName = $Change.HostName
+        Update = $Change.Update
         Digest = $Change.Digest
         SpawnParentId = $Change.SpawnParentId
         Category = $Change.Category
@@ -375,11 +377,24 @@ try {
     $backupTitles = Get-SavedChatTitles $source $scratch
     $localTitles = Get-SavedChatTitles $codexRoot $scratch
     $plan = New-CodexChatMergePlan $codexRoot $currentChats $backupChats $scratch $warningTitles $backupTitles $options $pending
+    if ($interactive -and !(Resolve-MergeConflicts $plan $currentChats $backupChats $localTitles $backupTitles $selected.Origin $scratch)) {
+        Write-MergeStatus 'Chat merge canceled.'
+        return
+    }
+    Confirm-ParentRequirements $plan $currentChats $scratch
     $changes = @($plan.Changes)
-    $extensions = @($changes | Where-Object Action -eq Extend)
-    foreach ($change in $extensions) { Write-MergeStatus "Extend original chat: $($change.Name) ($($change.Id))" }
+    $extensions = @($changes | Where-Object { $_.Action -in 'Extend','Replace' })
+    $replaceCount = @($extensions | Where-Object Action -eq Replace).Count
+    foreach ($change in $extensions) {
+        $label = $localTitles[$change.Id]
+        if (!$label) { $label=$change.Name }
+        Write-MergeStatus "$($change.Action) original chat: $label ($($change.Id))"
+    }
+    foreach ($item in $changes | Where-Object Action -eq 'ArchiveHost') {
+        Write-MergeStatus "Archive original with dependent histories and activate backup copy: $($item.Name) ($($item.OriginalId))"
+    }
     foreach ($change in $changes) {
-        if (!$change.PendingDirectory) {
+        if (!$change.PendingDirectory -and $change.Action -notin 'Replace','ArchiveHost','Extend') {
             Set-MergeTitles $change $localTitles $backupTitles $env:COMPUTERNAME $selected.Origin
         }
         if ($change.HostName) {
@@ -396,7 +411,7 @@ try {
     $add = @($changes | Where-Object Action -EQ 'Add').Count
     $promote = @($changes | Where-Object Action -EQ 'Promote').Count
     $separate = @($changes | Where-Object Action -EQ 'Separate').Count
-    Write-MergeStatus "New: $add. Extend original IDs: $($extensions.Count). Pending promotions: $promote. Diverged versions to keep separately: $separate."
+    Write-MergeStatus "New: $add. Extend: $($extensions.Count - $replaceCount). Replace: $replaceCount. Pending promotions: $promote. Diverged versions to keep separately: $separate."
     $retries = @($changes | Where-Object PendingDirectory).Count
     if ($retries) {
         Write-MergeStatus "Unfinished imports to retry from this backup: $retries."
@@ -415,7 +430,7 @@ try {
     if ($options.SkipPinRestore) { $SkipPinRestore=$true }
     $repairs = @()
     $incoming = @(foreach ($item in $changes) {
-        if ($item.Action -ne 'Extend' -and !$item.Archived -and $item.Category -in 'Main','Side','EmptySide') {
+        if ($item.Action -notin 'Replace','Extend' -and !$item.Archived -and $item.Category -in 'Main','Side','EmptySide') {
             @{ id = $item.Id; original = $item.OriginalId }
         }
     })
@@ -472,13 +487,14 @@ try {
     $run = [guid]::NewGuid().ToString('N')
     $mergeRecord = New-RecoveryRecord Merge @{Backup=$selected.Folder.FullName;Log=$script:mergeLog} $run
     $extended=0
+    $replaced=0
     $failedIds=@{}
     $failed=$plan.Skipped
     foreach ($extension in $extensions) {
         try {
             Invoke-ChatExtension $extension $codexRoot $scratch $run
-            $extended++
-            Write-MergeStatus "Verified extension $($extension.Id)"
+            if ($extension.Action -eq 'Replace') { $replaced++ } else { $extended++ }
+            Write-MergeStatus "Verified $($extension.Action) for $($extension.Id)"
         } catch {
             $failed++
             $failedIds[$extension.Id]=$true
@@ -486,7 +502,7 @@ try {
             if (@(Get-RecoveryRecords | Where-Object { $_.State -eq 'Ready' }).Count) { throw }
         }
     }
-    $changes=@($changes | Where-Object Action -ne Extend)
+    $changes=@($changes | Where-Object { $_.Action -notin 'Extend','Replace' })
     $index = Start-CodexChatIndex $codexRoot
     $indexed = Get-IndexedCodexChats $index @($changes | ForEach-Object { $_.Id; $_.Superseded } | Select-Object -Unique) $changes
     $currentChats = Get-CodexChatFiles $codexRoot
@@ -576,6 +592,17 @@ try {
                 if (!$verified.ContainsKey($id) -or $verified[$id] -ne $change.Archived) {
                     throw 'The indexed chat or its expected archive state could not be verified.'
                 }
+                if ($change.Action -eq 'ArchiveHost') {
+                    $existing=$currentChats[$change.OriginalId]
+                    if ($existing.Count -ne 1 -or (Get-HistoryHash $existing[0].File.FullName) -ne $change.Update.Before) {
+                        throw 'Original changed since preview. Both copies retained.'
+                    }
+                    if (!$existing[0].Archived) {
+                        $null=Invoke-CodexIndexRequest $index 'thread/archive' @{threadId=$change.OriginalId}
+                    }
+                    $confirmed=Get-IndexedCodexChats $index @($change.OriginalId)
+                    if ($confirmed[$change.OriginalId] -ne $true) { throw 'Could not verify archived parent.' }
+                }
                 if ($change.Action -eq 'Separate' -and $change.HostName) {
                     Set-VerifiedChatName $index $change.OriginalId $change.HostName
                 }
@@ -633,12 +660,12 @@ try {
     Complete-RecoveryRecord $mergeRecord
     if (!$failed) {
         Clear-PreviousRecovery Merge $run
-        if ($extended) { Clear-PreviousRecovery History $run }
+        if ($extended -or $replaced) { Clear-PreviousRecovery History $run }
     }
     if ($failed) {
-        Write-MergeWarning "MERGE COMPLETED WITH WARNINGS. Verified $extended extensions and $($added.Count) imports. $failed skipped or incomplete. Keep the source backup."
+        Write-MergeWarning "MERGE COMPLETED WITH WARNINGS. Extended: $extended. Replaced: $replaced. Imported: $($added.Count). $failed skipped or incomplete. Keep the source backup."
     } else {
-        Write-MergeStatus "CHAT MERGE COMPLETE. Verified $extended extensions and $($added.Count) imports."
+        Write-MergeStatus "CHAT MERGE COMPLETE. Extended: $extended. Replaced: $replaced. Imported: $($added.Count)."
     }
 } finally {
     try {

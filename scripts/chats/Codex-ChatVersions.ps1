@@ -230,7 +230,8 @@ function Get-ChatVersion {
     }
     $resumed = Invoke-CodexIndexRequest $Context.Index 'thread/resume' @{ threadId = $Id; excludeTurns = $true }
     try {
-        $turns = @(Get-CodexVersionTurns $Context.Index $Id)
+        $messages = New-Object 'System.Collections.Generic.List[object]'
+        $turns = @(Get-CodexVersionTurns $Context.Index $Id $messages)
     } finally {
         $null = Invoke-CodexIndexRequest $Context.Index 'thread/unsubscribe' @{ threadId = $Id }
     }
@@ -240,6 +241,7 @@ function Get-ChatVersion {
     $Context.Hydrated[$Id] = $true
     $version = [pscustomobject]@{
         Turns = $turns
+        Messages = $messages
         ParentId = $resumed.thread.attachedToThreadId
         Tip = $tip
         Name = $read.thread.name
@@ -535,21 +537,15 @@ function New-CodexChatMergePlan {
                     continue
                 }
                 $entries = @(New-VerifiedChatVersion $backup $incoming $versionId $prepared $check)
-                $action = if ($older.Count) { 'Promote' } else { 'Separate' }
-                $superseded = @($older.Keys | Where-Object { !$older[$_].Tip.Archived })
-                $archived = if ($older.Count) { $superseded.Count -eq 0 } else { $incoming.Tip.Archived }
-                $name = if ($older.Count) {
-                    if ($superseded.Count) { $older[$superseded[0]].Name } else { $older[$id].Name }
-                } else {
-                    $label = if ($incoming.Name) { $incoming.Name } else { $incoming.Preview }
-                    if ($label) { $label = $label.Trim() } else { $label = 'Codex chat' }
-                    if ($label.Length -gt 120) { $label = $label.Substring(0, 120) }
-                    "$label (backup version)"
-                }
+                $label = if ($incoming.Name) { $incoming.Name } else { $incoming.Preview }
+                if ($label) { $label = $label.Trim() } else { $label = 'Codex chat' }
+                if ($label.Length -gt 120) { $label = $label.Substring(0, 120) }
+                $name = "$label (backup version)"
                 $plan.Add([pscustomobject]@{
-                    Id = $versionId; OriginalId = $id; Action = $action; Entries = $entries
+                    Id = $versionId; OriginalId = $id; Action = 'Separate'; Entries = $entries
+                    Conflict = (New-ConflictSummary $current.Versions[$id] $incoming)
                     Category = $category
-                    Archived = $archived; Superseded = $superseded; Name = $name; Digest = $incoming.Digest
+                    Archived = $incoming.Tip.Archived; Superseded = @(); Name = $name; Digest = $incoming.Digest
                 })
             } catch {
                 Write-MergeWarning "Skipped chat $(Format-ChatWarningLabel $WarningTitles $id). $($_.Exception.Message)"
@@ -563,6 +559,12 @@ function New-CodexChatMergePlan {
             }
         }
     }
+    return [pscustomobject]@{ Changes = $plan.ToArray(); Skipped = $skipped; Excluded = $excluded }
+}
+
+function Confirm-ParentRequirements($Result,$CurrentChats,$Scratch) {
+    $plan=$Result.Changes
+    $skipped=$Result.Skipped
     # Compare only the bytes inherited by each child. Later parent turns may differ.
     $available = $CurrentChats.Clone()
     $ordered = @(foreach ($change in $plan | Sort-Object { $_.Requirements.Count }) {
@@ -575,7 +577,8 @@ function New-CodexChatMergePlan {
             $skipped++
         }
     })
-    return [pscustomobject]@{ Changes = $ordered; Skipped = $skipped; Excluded = $excluded }
+    $Result.Changes=@($ordered)
+    $Result.Skipped=$skipped
 }
 
 function New-VerifiedChatVersion {
@@ -594,7 +597,7 @@ function New-VerifiedChatVersion {
 }
 
 function Get-CodexVersionTurns {
-    param($Index, [string]$Id)
+    param($Index, [string]$Id, $Messages)
 
     $cursor = $null
     $seen = @{}
@@ -613,6 +616,16 @@ function Get-CodexVersionTurns {
         foreach ($turn in $page.data) {
             if ($turn.status -eq 'inProgress') {
                 throw 'This copy has an unfinished turn. Its version cannot be compared safely.'
+            }
+            if ($null -ne $Messages) {
+                $texts = @(foreach ($message in $turn.items) {
+                    if ($message.type -eq 'userMessage') {
+                        foreach ($part in $message.content) {
+                            if ($part.type -eq 'text' -and $part.text) { $part.text }
+                        }
+                    }
+                })
+                $Messages.Add([pscustomobject]@{Text=($texts -join ' ');Time=$turn.startedAt})
             }
             $items = @(foreach ($item in $turn.items) {
                 $content = [ordered]@{}

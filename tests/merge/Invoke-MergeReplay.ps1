@@ -1,6 +1,6 @@
 # Test the command itself on selected rollout copies, never a live profile.
 param([Parameter(Mandatory)][string]$HostZip,[Parameter(Mandatory)][string]$BackupZip,
-      [Parameter(Mandatory)][guid[]]$ChatIds,[switch]$Repeat)
+      [Parameter(Mandatory)][guid[]]$ChatIds,[switch]$Repeat,[switch]$UseBackup)
 $ErrorActionPreference='Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
 . "$repo\scripts\backup\VMware-Backup.ps1"
@@ -37,7 +37,17 @@ try {
     function Get-Process {
         if ($env:CODEX_HOME -ne "$work\host" -or $env:CODEX_SQLITE_HOME -ne "$work\host") { throw 'Unexpected profile' }
     }
-    & "$work\scripts\Merge-CodexChats.ps1" -BackupPath $folder -Apply -SkipProjectRepair
+    if ($UseBackup) {
+        $answers=[Collections.Generic.Queue[string]]::new()
+        foreach ($answer in '1','X','D','B','Y') { $answers.Enqueue($answer) }
+        function Read-Host { $answers.Dequeue() }
+        $result=& "$work\scripts\Merge-CodexChats.ps1" -BackupRoot $work
+        $result | Write-Output
+        if (!($result -match 'CHAT MERGE COMPLETE.*Extended: 0\. Replaced: 1\.')) { throw 'Incorrect replacement summary' }
+        if ($answers.Count) { throw 'Conflict replacement was not confirmed.' }
+    } else {
+        & "$work\scripts\Merge-CodexChats.ps1" -BackupPath $folder -Apply -SkipProjectRepair
+    }
     foreach ($id in $ChatIds) {
         foreach ($entry in Get-ChildItem "$folder\Codex-home\sessions" -Recurse -Filter "*-$id*.jsonl") {
             $path=$entry.FullName.Replace("$folder\Codex-home","$work\host")
