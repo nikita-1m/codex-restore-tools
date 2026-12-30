@@ -48,11 +48,16 @@ If both computers continued the same main chat independently, review the last us
 
 When the incoming version simply continues the local chat, the merger can extend a single matching segment on a fixed local drive after checking an exact byte prefix and the conversation turns. This keeps the chat ID. Ambiguous extensions are skipped for review.
 
+On a return merge, the tool checks saved version relationships and histories to avoid creating another copy of a known branch. When both sides differ only by recognized background heartbeats, the local conversation stays unchanged.
+
+Project repair can map standalone workspaces under Documents/Codex and recognize existing legacy projects under Documents/Claude. A linked side chat can reopen in its parent’s panel when the source saved that tab, the desktop account matches and the destination has no existing layout to preserve.
+
 ### Recovery
 
 Choose **U** to inspect recovery records in `%LOCALAPPDATA%\Codex Backup and Restore\Recovery`. The launcher also checks for interruptions at startup. Close Codex before recovery. Review the affected paths first.
 
 - For an interrupted history replacement, rollback checks the saved hashes and refuses to overwrite subsequent edits. Interrupted folder restores can put previous folders back while retaining displaced folders under their staging names.
+- Related imports share a checkpoint. If a child fails verification, the tool attempts to restore that group’s histories and index. Previously verified groups remain. A sudden exit before the tool records the changed files requires review. Desktop project repairs run separately.
 - Other interruption records provide a review step. Check the operation log and retry unfinished imports from the same backup. ZIP staging cleanup is separate. A review acknowledgement does not undo changes.
 - Removing a completed record also removes its local rollback file. Keep independent verified backups. The tool does not provide a general undo of a completed merge or a transaction spanning all chat files and databases.
 

@@ -22,5 +22,9 @@ Create the changes below. Exit Codex on both machines. Back up and verify both s
 | T14 | Decide the first conflict, then choose A on the second | Earlier choices remain and all outstanding conflicts keep both copies |
 | T15 | Review a conflict affecting a side chat | See affected links before confirmation. Block uncertain replacements and verify archived parents retain incompatible children |
 | T16 | Stop during replacement, then change the file before recovery | Automatic detection and U show the incident. Rollback refuses to overwrite the new content |
+| T17 | Fail a second child import in a disposable group | Original parent and index restored, no orphan child, prior successful groups intact |
+| T18 | Merge both labelled versions back to the other profile and return | Exactly two versions remain with their original machine labels |
+| T19 | Compare heartbeat-only differences, then repeat with an actual user message | Background activity alone leaves local history unchanged. The user message is considered for merge |
+| T20 | Import a side chat with its source tab open, then repeat with a destination layout | Check the parent panel before search and after restart. Existing destination tabs remain unchanged |
 
 Before retrying, reset only the disposable profiles to their pre-merge snapshots. Keep the original backups until all cases have been checked.

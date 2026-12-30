@@ -13,7 +13,7 @@ For release testing follow [Chat merge acceptance](acceptance/Chat-Merge.md). Re
 
 ## Isolated command replay
 
-Use trusted, verified archives with an installed codex.exe on PATH. Run the harness in a separate Windows PowerShell 5.1 process. It copies only selected session files into temporary profiles, redirects Codex, SQLite and LocalAppData, simulates closed apps in that process and skips project repair. Include all required parent IDs.
+Use trusted, verified archives with an installed codex.exe on PATH. Run the harness in a separate Windows PowerShell 5.1 process. It copies selected histories into temporary profiles and redirects Codex, SQLite and LocalAppData. It simulates closed apps in that process. Some modes also read temporary copies of the title index or SQLite database. Only the workspace replay enables project repair. Include all required parent IDs.
 
 ```powershell
 .\tests\merge\Invoke-MergeReplay.ps1 -HostZip $beforeZip -BackupZip $vmZip -ChatIds @($parent,$child) -Repeat
@@ -21,6 +21,16 @@ Use trusted, verified archives with an installed codex.exe on PATH. Run the harn
 ```
 
 The second case expects a single independent conflict and simulates D, B and final confirmation. Neither replay exercises the installed desktop UI or the real user profile.
+
+Run each additional mode separately with the same ZIP parameters and compatible chat IDs.
+
+| Switch | Fixture and expected result |
+| --- | --- |
+| `-Combined -Repeat` | Pass T1 through T7 in order, then a host-only ID. Load saved names, extend two originals, import five versions, preserve both local controls and repeat without changes. |
+| `-RoundTrip` | One divergent main chat. Keep both, merge back to the guest and return to the host. Expect two labelled versions throughout. |
+| `-FailChild` | One extended parent and two new children. Inject a failure at the second child and check the original files and index state. |
+| `-Heartbeat` | A chat with only completed heartbeat differences. Preview and compare local hashes. |
+| `-Workspace` | A new standalone workspace and any required control chat. Verify the destination under temporary Documents after an index restart. |
 
 ## Optional original-ID experiment
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Checkpoint related chats together and roll back the group on a failed child import. Show per-group progress and summarize the actions taken.
+- Recognize previously imported versions on return merges and skip confirmed heartbeat-only differences.
+- Repair standalone Codex workspaces and existing legacy Claude projects. Restore eligible side chat tabs without replacing a saved desktop layout.
+
 - Add local recovery records and a **U** menu for interrupted operations, including rollback checks for replaced histories and restore folders.
 - Preserve original chat IDs for verified single-segment extensions. Compare divergent main chats before applying changes, show recent messages, and label separately kept versions by machine.
 - Preserve saved chat titles including older SQLite-only names. Report skipped imports as warnings and count history replacements separately.
