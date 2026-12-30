@@ -28,3 +28,7 @@ Create the changes below. Exit Codex on both machines. Back up and verify both s
 | T20 | Import a side chat with its source tab open, then repeat with a destination layout | Check the parent panel before search and after restart. Existing destination tabs remain unchanged |
 
 Before retrying, reset only the disposable profiles to their pre-merge snapshots. Keep the original backups until all cases have been checked.
+
+## v0.5.0 desktop validation
+
+The first host run at df6455d passed the visible T1 through T8 checks. T4 opened beside T1 before search. T3 retained its existing side conversation. The baseline did not have an individually pinned T3 thread, so test that case separately. Restart persistence, repeat and reverse merges, and preservation of an existing destination tab layout remain open.
