@@ -86,7 +86,11 @@ function Show-ConflictReview($Item,$Number,$Total,$Label,$Computer,$Origin,$Plan
             if ($details) {
                 foreach ($turn in $side.Details | Select-Object -Last 12) {
                     if ($turn.Text) { Write-Host ("  You: " + ($turn.Text -replace '[\s\p{Cc}]+',' ').Trim()) }
-                    if ($turn.Reply) { Write-Host ("  Assistant: " + ($turn.Reply -replace '[\s\p{Cc}]+',' ').Trim()) }
+                    if ($turn.Reply) {
+                        $reply = ($turn.Reply -replace '[\s\p{Cc}]+',' ').Trim()
+                        if ($reply.Length -gt 480) { $reply=$reply.Substring(0,477)+'...' }
+                        Write-Host "  Assistant: $reply"
+                    }
                 }
                 continue
             }

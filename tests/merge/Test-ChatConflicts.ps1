@@ -28,6 +28,12 @@ foreach ($label in "LOCAL - $env:COMPUTERNAME", 'INCOMING - VM', 'L  Keep local'
     if (!($screen -clike "*$label*")) { throw "Missing conflict label $label" }
 }
 if ($screen -like '*private shared text*' -or @($screen -like '*Assistant:*').Count -ne 2) { throw 'Unexpected preview disclosure' }
+$long=Make-Plan
+$long.Changes[0].Conflict.Sides[0].Details[0].Reply='x'*600
+$case=$long
+$screen.Clear()
+$null=Resolve-Choices @('D','Q')
+if (!($screen -like '*Assistant: *...') -or ($screen -like ('*'+('x'*481)+'*'))) { throw 'Unbounded reply preview' }
 $case=Make-Plan
 if (Resolve-Choices @('K','Q')) { throw 'Cancel ignored' }
 $case=Make-Plan
