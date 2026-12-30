@@ -25,4 +25,15 @@ try {
     [IO.File]::WriteAllText($file,'new')
     Undo-HistoryChange (Get-RecoveryRecords | Where-Object Run -eq second)
     Assert-NoPendingRecovery
+    . "$PSScriptRoot\..\..\scripts\chats\Chat-Extensions.ps1"
+    function Assert-ChatRequirements {}
+    function Get-ChatVersion { @{ParentId='wrong';Digest='same'} }
+    $child=@{Id='child';ParentId='parent';Digest='same';Entries=@()}
+    try {
+        Invoke-HistoryChange $update third {
+            Assert-DependentVersions @{Chats=@{};Rollouts=@{}} @($child) $work
+        }
+        throw 'Wrong link accepted'
+    } catch { if ($_ -notmatch 'Dependent chat') { throw } }
+    if ((Get-HistoryHash $file) -ne $update.Before) { throw 'Parent rollback failed' }
 } finally { $env:CODEX_HOME=$old; Remove-BackupWorkspace $work }

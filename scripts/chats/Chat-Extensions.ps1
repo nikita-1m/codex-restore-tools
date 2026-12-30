@@ -22,7 +22,19 @@ function Get-StrictHistoryUpdate($LocalEntries,$IncomingEntries) {
     return $update
 }
 
-function Invoke-ChatExtension($Change,$Root,$Scratch,$Run) {
+function Assert-DependentVersions($Context,$Dependents,$Scratch) {
+    foreach ($child in $Dependents) {
+        Assert-ChatRequirements $child.Requirements $Context.Chats $Scratch
+        $Context.Chats[$child.Id]=$child.Entries
+        foreach ($entry in $child.Entries) { $Context.Rollouts[$entry.RolloutId]=$entry }
+        $version=Get-ChatVersion $Context $child.Id
+        if ($version.ParentId -ne $child.ParentId -or $version.Digest -ne $child.Digest) {
+            throw "Dependent chat $($child.Id) could not be verified against its new parent."
+        }
+    }
+}
+
+function Invoke-ChatExtension($Change,$Root,$Scratch,$Run,$Dependents=@()) {
     Assert-MergeAppClosed
     $live=Get-CodexChatFiles $Root
     Assert-ChatRequirements $Change.Requirements $live $Scratch
@@ -44,6 +56,7 @@ function Invoke-ChatExtension($Change,$Root,$Scratch,$Run) {
             if ($copy.Digest -ne $Change.Digest -or $copy.ParentId -ne $Change.ParentId) {
                 throw 'Extended history or parent link did not verify.'
             }
+            Assert-DependentVersions $context $Dependents $Scratch
         } finally { if ($context.Index) { Stop-CodexChatIndex $context.Index } }
         Assert-MergeAppClosed
     }

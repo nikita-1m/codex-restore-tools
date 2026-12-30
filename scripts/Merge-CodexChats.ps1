@@ -492,7 +492,10 @@ try {
     $failed=$plan.Skipped
     foreach ($extension in $extensions) {
         try {
-            Invoke-ChatExtension $extension $codexRoot $scratch $run
+            $dependents = @($changes | Where-Object {
+                $_.ParentId -and $_.Digest -and $extension.Id -in $_.Requirements.ChatId
+            } | Sort-Object { $_.Requirements.Count })
+            Invoke-ChatExtension $extension $codexRoot $scratch $run $dependents
             if ($extension.Action -eq 'Replace') { $replaced++ } else { $extended++ }
             Write-MergeStatus "Verified $($extension.Action) for $($extension.Id)"
         } catch {
