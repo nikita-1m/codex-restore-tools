@@ -488,10 +488,16 @@ function New-CodexChatMergePlan {
                 if (Test-SameRolloutFiles $currentEntries $backupEntries) { continue }
                 if ($parentId) {
                     $existing = Get-ChatVersion $current $id
-                    if ($existing.ParentId -ne $parentId -or
-                        (Get-ChatVersionRelationship $existing.Turns $incoming.Turns) -ne 'CurrentContainsBackup') {
-                        throw 'The local side chat differs. Both histories were kept in place.'
-                    }
+                    if ($existing.ParentId -ne $parentId) { throw 'Side chat parent differs.' }
+                    $sideRelation=Get-ChatVersionRelationship $existing.Turns $incoming.Turns
+                    if ($sideRelation -eq 'CurrentContainsBackup') { continue }
+                    if ($sideRelation -ne 'BackupExtends') { throw 'Divergent side chat preserved for review.' }
+                    $plan.Add([pscustomobject]@{
+                        Id=$id;OriginalId=$id;Action='Extend';Category=$category;Archived=$false
+                        Update=(Get-StrictHistoryUpdate $currentEntries $backupEntries)
+                        Entries=$backupEntries;Digest=$incoming.Digest;ParentId=$parentId
+                        Requirements=$requirements;Superseded=@();Name=$WarningTitles[$id]
+                    })
                     continue
                 }
                 Write-Host 'Comparing an overlapping chat...'
@@ -514,6 +520,18 @@ function New-CodexChatMergePlan {
                     }
                 }
                 if ($contained) {
+                    continue
+                }
+                if ($older.Count) {
+                    if (!$older.ContainsKey($id) -or $older.Count -ne 1) {
+                        throw 'Multiple or previously branched versions require review.'
+                    }
+                    $plan.Add([pscustomobject]@{
+                        Id=$id;OriginalId=$id;Action='Extend';Category=$category;Archived=$false
+                        Update=(Get-StrictHistoryUpdate $currentEntries $backupEntries)
+                        Entries=$backupEntries;Digest=$incoming.Digest;ParentId=$parentId
+                        Requirements=$requirements;Superseded=@();Name=$WarningTitles[$id]
+                    })
                     continue
                 }
                 $entries = @(New-VerifiedChatVersion $backup $incoming $versionId $prepared $check)
