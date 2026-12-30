@@ -267,6 +267,7 @@ function Save-PendingChatImport {
     return Read-PendingChatImport $pending $BackupFolder
 }
 
+$script:mergeWarnings = [Collections.Generic.List[string]]::new()
 $script:mergeLog = $null
 function Write-MergeLog {
     param([string]$Message)
@@ -288,6 +289,7 @@ function Write-MergeStatus {
 
 function Write-MergeWarning {
     param([string]$Message)
+    $script:mergeWarnings.Add($Message)
     Write-MergeLog "WARNING: $Message"
     Write-Warning $Message
 }
@@ -382,13 +384,23 @@ try {
         Write-MergeStatus 'Chat merge canceled.'
         return
     }
+    if ($interactive) {
+        . "$PSScriptRoot/launcher/Launcher-UI.ps1"
+        Show-MenuHeader 'CHAT MERGE PREVIEW'
+        Write-Host "Backup       $($selected.Folder.Name)"
+        Write-Host "Destination  $env:COMPUTERNAME"
+        Write-Host "Log          $script:mergeLog"
+        if ($plan.Automation) { Write-Host "Background-only differences left in place: $($plan.Automation)" }
+    }
     Confirm-ParentRequirements $plan $currentChats $scratch
     $changes = @($plan.Changes)
     $extensions = @($changes | Where-Object { $_.Action -in 'Extend','Replace' })
     $replaceCount = @($extensions | Where-Object Action -eq Replace).Count
     foreach ($change in $extensions) {
         $label = $localTitles[$change.Id]
+        if (!$label) { $label=$backupTitles[$change.Id] }
         if (!$label) { $label=$change.Name }
+        if (!$label) { $label='Untitled' }
         Write-MergeStatus "$($change.Action) original chat: $label ($($change.Id))"
     }
     foreach ($item in $changes | Where-Object Action -eq 'ArchiveHost') {
@@ -412,7 +424,9 @@ try {
     $add = @($changes | Where-Object Action -EQ 'Add').Count
     $promote = @($changes | Where-Object Action -EQ 'Promote').Count
     $separate = @($changes | Where-Object Action -EQ 'Separate').Count
-    Write-MergeStatus "New: $add. Extend: $($extensions.Count - $replaceCount). Replace: $replaceCount. Pending promotions: $promote. Diverged versions to keep separately: $separate."
+    $archiveCount=@($changes | Where-Object Action -eq ArchiveHost).Count
+    Write-MergeStatus "New: $add. Extend: $($extensions.Count - $replaceCount). Replace: $replaceCount. Keep both: $separate. Archive original: $archiveCount."
+    if ($extensions.Count) { Write-MergeStatus 'Original IDs retained. A local recovery copy will be saved before each replacement.' }
     $retries = @($changes | Where-Object PendingDirectory).Count
     if ($retries) {
         Write-MergeStatus "Unfinished imports to retry from this backup: $retries."
@@ -485,6 +499,7 @@ try {
             Remove-OperationDirectory $old.FullName $codexRoot Merge -CacheOnly -Log $cleanupLog
         }
     }
+    if ($interactive) { Show-MenuHeader 'MERGING CHATS' }
     $run = [guid]::NewGuid().ToString('N')
     $mergeRecord = New-RecoveryRecord Merge @{Backup=$selected.Folder.FullName;Log=$script:mergeLog} $run
     $extended=0
@@ -504,142 +519,144 @@ try {
         $priorExtended=$extended
         $priorReplaced=$replaced
         Assert-MergeAppClosed
-        Write-MergeStatus "Merging group $groupNumber of $($groups.Count) ($($changes.Count) chats)"
+        Write-MergeStatus "Merging group $groupNumber of $($groups.Count) ($($changes.Count) planned)"
         if ($changes.Count -gt 1) { $checkpoint=New-GroupCheckpoint $codexRoot $changes $run }
         try {
             try {
-    foreach ($extension in $extensions) {
-        try {
-            $dependents = @($changes | Where-Object {
-                $_.ParentId -and $_.Digest -and $extension.Id -in $_.Requirements.ChatId
-            } | Sort-Object { $_.Requirements.Count })
-            Invoke-ChatExtension $extension $codexRoot $scratch $run $dependents
-            if ($extension.Action -eq 'Replace') { $replaced++ } else { $extended++ }
-            Write-MergeStatus "Verified $($extension.Action) for $($extension.Id)"
-        } catch {
-            $failed++
-            $failedIds[$extension.Id]=$true
-            Write-MergeWarning "Extension stopped for $($extension.Id). $($_.Exception.Message)"
-            if (@(Get-RecoveryRecords | Where-Object { $_.State -eq 'Ready' }).Count) { throw }
-        }
-    }
-    $changes=@($changes | Where-Object { $_.Action -notin 'Extend','Replace' })
-    $index = Start-CodexChatIndex $codexRoot
-    $indexed = Get-IndexedCodexChats $index @($changes | ForEach-Object { $_.Id; $_.Superseded } | Select-Object -Unique) $changes
-    $currentChats = Get-CodexChatFiles $codexRoot
-    $added = @{}
-    for ($i = 0; $i -lt $changes.Count; $i++) {
-        $change = $changes[$i]
-        $id = $change.Id
-        if (!$change.PendingDirectory -and ($indexed.ContainsKey($id) -or $currentChats.ContainsKey($id))) {
-            Write-MergeLog "Already present: $id"
-            continue
-        }
-        Assert-MergeAppClosed -IndexerId $index.Process.Id
-        Write-MergeLog "Importing $id"
-        Write-Host ("Importing chat version {0} of {1}..." -f ($i + 1), $changes.Count)
-        try {
-            if ($change.Requirements.Count) {
-                $live = Get-CodexChatFiles $codexRoot
-                Assert-ChatRequirements $change.Requirements $live $scratch
-                foreach ($parent in $change.Requirements.ChatId | Select-Object -Unique) {
-                    if ($failedIds[$parent]) { throw "Parent $parent failed to import." }
-                    $owner = Invoke-CodexIndexRequest $index 'thread/read' @{ threadId = $parent; includeTurns = $false }
-                    if ($owner.thread.id -ne $parent) { throw "Parent $parent could not be read." }
-                }
-            }
-            if (!$change.PendingDirectory) {
-                $change = Save-PendingChatImport $change $selected.Folder.FullName $pendingRoot $scratch
-            }
-            Copy-CodexChatFiles $codexRoot $change.Entries $currentChats[$id]
-            $read = Invoke-CodexIndexRequest $index 'thread/read' @{ threadId = $id; includeTurns = $false }
-            if ($read.thread.id -ne $id) {
-                throw 'Codex returned a different chat ID.'
-            }
-            if ($change.ParentId -and $read.thread.attachedToThreadId -ne $change.ParentId) {
-                throw 'The imported chat is attached to the wrong parent.'
-            }
-            if ($indexed[$id] -eq $true) {
-                if (!$change.Archived) {
-                    throw 'The pending import is now archived. Its archive state was preserved.'
-                }
-            } elseif ($change.Category -in 'Subagent','Guardian' -and $change.Action -eq 'Add' -and !$change.Digest) {
-                # thread/read indexes these rollouts. Some subagents cannot be resumed directly.
-                if ($change.Archived) {
-                    $null = Invoke-CodexIndexRequest $index 'thread/archive' @{ threadId = $id }
-                }
-            } else {
-                $null = Invoke-CodexIndexRequest $index 'thread/resume' @{ threadId = $id; excludeTurns = $true }
-                if ($change.Digest) {
-                    $incomingTurns = @(Get-CodexVersionTurns $index $id)
-                    if ((Get-TextDigest ($incomingTurns -join ',')) -ne $change.Digest) {
-                        throw 'The imported version did not contain the expected turns.'
+                foreach ($extension in $extensions) {
+                    try {
+                        $dependents = @($changes | Where-Object {
+                            $_.ParentId -and $_.Digest -and $extension.Id -in $_.Requirements.ChatId
+                        } | Sort-Object { $_.Requirements.Count })
+                        Invoke-ChatExtension $extension $codexRoot $scratch $run $dependents
+                        if ($extension.Action -eq 'Replace') { $replaced++ } else { $extended++ }
+                        Write-MergeStatus "Verified $($extension.Action) for $($extension.Id)"
+                    } catch {
+                        $failed++
+                        $failedIds[$extension.Id]=$true
+                        Write-MergeWarning "Extension stopped for $($extension.Id). $($_.Exception.Message)"
+                        if (@(Get-RecoveryRecords | Where-Object { $_.State -eq 'Ready' }).Count) { throw }
                     }
                 }
-                if ($change.Name) {
-                    Set-VerifiedChatName $index $id $change.Name
-                }
-                if ($change.Archived) {
-                    $null = Invoke-CodexIndexRequest $index 'thread/archive' @{ threadId = $id }
-                } else {
-                    $null = Invoke-CodexIndexRequest $index 'thread/unsubscribe' @{ threadId = $id }
-                }
-            }
-            foreach ($oldId in $change.Superseded) {
-                if ($indexed[$oldId] -eq $true) {
-                    continue
-                }
-                $null = Invoke-CodexIndexRequest $index 'thread/resume' @{ threadId = $oldId; excludeTurns = $true }
-                $oldTurns = @(Get-CodexVersionTurns $index $oldId)
-                if ((Get-ChatVersionRelationship $oldTurns $incomingTurns) -eq 'BackupExtends') {
-                    $null = Invoke-CodexIndexRequest $index 'thread/archive' @{ threadId = $oldId }
-                } else {
-                    $null = Invoke-CodexIndexRequest $index 'thread/unsubscribe' @{ threadId = $oldId }
-                    Write-MergeWarning "Kept chat $(Format-ChatWarningLabel $warningTitles $oldId) active because its history no longer matches the preview."
-                }
-            }
-            $added[$id] = $change
-        } catch {
-            Write-MergeWarning "Chat version $(Format-ChatWarningLabel $warningTitles $id $change.OriginalId) could not finish importing. $($_.Exception.Message)"
-            $failedIds[$id] = $true
-            $failed++
-        }
-    }
-    if ($added.Count) {
-        $verified = Get-IndexedCodexChats $index @($added.Keys) @($added.Values)
-        foreach ($id in @($added.Keys)) {
-            $change = $added[$id]
-            try {
-                if (!$verified.ContainsKey($id) -or $verified[$id] -ne $change.Archived) {
-                    throw 'The indexed chat or its expected archive state could not be verified.'
-                }
-                if ($change.Action -eq 'ArchiveHost') {
-                    $existing=$currentChats[$change.OriginalId]
-                    if ($existing.Count -ne 1 -or (Get-HistoryHash $existing[0].File.FullName) -ne $change.Update.Before) {
-                        throw 'Original changed since preview. Both copies retained.'
+                $changes=@($changes | Where-Object { $_.Action -notin 'Extend','Replace' })
+                if ($changes.Count) {
+                    $index = Start-CodexChatIndex $codexRoot
+                    $indexed = Get-IndexedCodexChats $index @($changes | ForEach-Object { $_.Id; $_.Superseded } | Select-Object -Unique) $changes
+                    $currentChats = Get-CodexChatFiles $codexRoot
+                    $added = @{}
+                    for ($i = 0; $i -lt $changes.Count; $i++) {
+                        $change = $changes[$i]
+                        $id = $change.Id
+                        if (!$change.PendingDirectory -and ($indexed.ContainsKey($id) -or $currentChats.ContainsKey($id))) {
+                            Write-MergeLog "Already present: $id"
+                            continue
+                        }
+                        Assert-MergeAppClosed -IndexerId $index.Process.Id
+                        Write-MergeLog "Importing $id"
+                        Write-Host ("Importing chat version {0} of {1}..." -f ($i + 1), $changes.Count)
+                        try {
+                            if ($change.Requirements.Count) {
+                                $live = Get-CodexChatFiles $codexRoot
+                                Assert-ChatRequirements $change.Requirements $live $scratch
+                                foreach ($parent in $change.Requirements.ChatId | Select-Object -Unique) {
+                                    if ($failedIds[$parent]) { throw "Parent $parent failed to import." }
+                                    $owner = Invoke-CodexIndexRequest $index 'thread/read' @{ threadId = $parent; includeTurns = $false }
+                                    if ($owner.thread.id -ne $parent) { throw "Parent $parent could not be read." }
+                                }
+                            }
+                            if (!$change.PendingDirectory) {
+                                $change = Save-PendingChatImport $change $selected.Folder.FullName $pendingRoot $scratch
+                            }
+                            Copy-CodexChatFiles $codexRoot $change.Entries $currentChats[$id]
+                            $read = Invoke-CodexIndexRequest $index 'thread/read' @{ threadId = $id; includeTurns = $false }
+                            if ($read.thread.id -ne $id) {
+                                throw 'Codex returned a different chat ID.'
+                            }
+                            if ($change.ParentId -and $read.thread.attachedToThreadId -ne $change.ParentId) {
+                                throw 'The imported chat is attached to the wrong parent.'
+                            }
+                            if ($indexed[$id] -eq $true) {
+                                if (!$change.Archived) {
+                                    throw 'The pending import is now archived. Its archive state was preserved.'
+                                }
+                            } elseif ($change.Category -in 'Subagent','Guardian' -and $change.Action -eq 'Add' -and !$change.Digest) {
+                                # thread/read indexes these rollouts. Some subagents cannot be resumed directly.
+                                if ($change.Archived) {
+                                    $null = Invoke-CodexIndexRequest $index 'thread/archive' @{ threadId = $id }
+                                }
+                            } else {
+                                $null = Invoke-CodexIndexRequest $index 'thread/resume' @{ threadId = $id; excludeTurns = $true }
+                                if ($change.Digest) {
+                                    $incomingTurns = @(Get-CodexVersionTurns $index $id)
+                                    if ((Get-TextDigest ($incomingTurns -join ',')) -ne $change.Digest) {
+                                        throw 'The imported version did not contain the expected turns.'
+                                    }
+                                }
+                                if ($change.Name) {
+                                    Set-VerifiedChatName $index $id $change.Name
+                                }
+                                if ($change.Archived) {
+                                    $null = Invoke-CodexIndexRequest $index 'thread/archive' @{ threadId = $id }
+                                } else {
+                                    $null = Invoke-CodexIndexRequest $index 'thread/unsubscribe' @{ threadId = $id }
+                                }
+                            }
+                            foreach ($oldId in $change.Superseded) {
+                                if ($indexed[$oldId] -eq $true) {
+                                    continue
+                                }
+                                $null = Invoke-CodexIndexRequest $index 'thread/resume' @{ threadId = $oldId; excludeTurns = $true }
+                                $oldTurns = @(Get-CodexVersionTurns $index $oldId)
+                                if ((Get-ChatVersionRelationship $oldTurns $incomingTurns) -eq 'BackupExtends') {
+                                    $null = Invoke-CodexIndexRequest $index 'thread/archive' @{ threadId = $oldId }
+                                } else {
+                                    $null = Invoke-CodexIndexRequest $index 'thread/unsubscribe' @{ threadId = $oldId }
+                                    Write-MergeWarning "Kept chat $(Format-ChatWarningLabel $warningTitles $oldId) active because its history no longer matches the preview."
+                                }
+                            }
+                            $added[$id] = $change
+                        } catch {
+                            Write-MergeWarning "Chat version $(Format-ChatWarningLabel $warningTitles $id $change.OriginalId) could not finish importing. $($_.Exception.Message)"
+                            $failedIds[$id] = $true
+                            $failed++
+                        }
                     }
-                    if (!$existing[0].Archived) {
-                        $null=Invoke-CodexIndexRequest $index 'thread/archive' @{threadId=$change.OriginalId}
+                    if ($added.Count) {
+                        $verified = Get-IndexedCodexChats $index @($added.Keys) @($added.Values)
+                        foreach ($id in @($added.Keys)) {
+                            $change = $added[$id]
+                            try {
+                                if (!$verified.ContainsKey($id) -or $verified[$id] -ne $change.Archived) {
+                                    throw 'The indexed chat or its expected archive state could not be verified.'
+                                }
+                                if ($change.Action -eq 'ArchiveHost') {
+                                    $existing=$currentChats[$change.OriginalId]
+                                    if ($existing.Count -ne 1 -or (Get-HistoryHash $existing[0].File.FullName) -ne $change.Update.Before) {
+                                        throw 'Original changed since preview. Both copies retained.'
+                                    }
+                                    if (!$existing[0].Archived) {
+                                        $null=Invoke-CodexIndexRequest $index 'thread/archive' @{threadId=$change.OriginalId}
+                                    }
+                                    $confirmed=Get-IndexedCodexChats $index @($change.OriginalId)
+                                    if ($confirmed[$change.OriginalId] -ne $true) { throw 'Could not verify archived parent.' }
+                                }
+                                if ($change.Action -eq 'Separate' -and $change.HostName) {
+                                    Set-VerifiedChatName $index $change.OriginalId $change.HostName
+                                }
+                                if ($change.Action -ne 'Add') {
+                                    Register-ChatVersion $codexRoot $change.OriginalId $id
+                                }
+                                $finished = Join-Path $scratch "complete-$id"
+                                [IO.Directory]::Move((ConvertTo-WindowsFilePath $change.PendingDirectory), (ConvertTo-WindowsFilePath $finished))
+                                Write-MergeLog "Verified $id. Archived=$($change.Archived) Parent=$($change.ParentId)"
+                            } catch {
+                                Write-MergeWarning "Chat version $(Format-ChatWarningLabel $warningTitles $id $change.OriginalId) could not finish importing. $($_.Exception.Message)"
+                                $added.Remove($id)
+                                $failed++
+                            }
+                        }
                     }
-                    $confirmed=Get-IndexedCodexChats $index @($change.OriginalId)
-                    if ($confirmed[$change.OriginalId] -ne $true) { throw 'Could not verify archived parent.' }
                 }
-                if ($change.Action -eq 'Separate' -and $change.HostName) {
-                    Set-VerifiedChatName $index $change.OriginalId $change.HostName
-                }
-                if ($change.Action -ne 'Add') {
-                    Register-ChatVersion $codexRoot $change.OriginalId $id
-                }
-                $finished = Join-Path $scratch "complete-$id"
-                [IO.Directory]::Move((ConvertTo-WindowsFilePath $change.PendingDirectory), (ConvertTo-WindowsFilePath $finished))
-                Write-MergeLog "Verified $id. Archived=$($change.Archived) Parent=$($change.ParentId)"
-            } catch {
-                Write-MergeWarning "Chat version $(Format-ChatWarningLabel $warningTitles $id $change.OriginalId) could not finish importing. $($_.Exception.Message)"
-                $added.Remove($id)
-                $failed++
-            }
-        }
-    }
             } finally {
                 if ($index) { Stop-CodexChatIndex $index; $index=$null }
             }
@@ -715,7 +732,13 @@ try {
         Clear-PreviousRecovery Group $run
         if ($extended -or $replaced) { Clear-PreviousRecovery History $run }
     }
-    if ($failed) {
+    if ($interactive) {
+        if ($failed -or $script:mergeWarnings.Count) { Show-MenuHeader 'MERGE COMPLETED WITH WARNINGS' Yellow }
+        else { Show-MenuHeader 'CHAT MERGE COMPLETE' Green }
+        Write-Host "Log: $script:mergeLog"
+        foreach ($note in $script:mergeWarnings | Select-Object -Last 6) { Write-Host $note -ForegroundColor Yellow }
+    }
+    if ($failed -or $script:mergeWarnings.Count) {
         Write-MergeWarning "MERGE COMPLETED WITH WARNINGS. Extended: $extended. Replaced: $replaced. Imported: $($added.Count). $failed skipped or incomplete. Keep the source backup."
     } else {
         Write-MergeStatus "CHAT MERGE COMPLETE. Extended: $extended. Replaced: $replaced. Imported: $($added.Count)."

@@ -471,8 +471,8 @@ function New-CodexChatMergePlan {
         $reviewed = 0
         foreach ($id in $BackupChats.Keys | Sort-Object) {
             $reviewed++
-            if ($BackupChats.Count -gt 10 -and ($reviewed % 10 -eq 1 -or $reviewed -eq $BackupChats.Count)) {
-                Write-Host "Reviewing chat $reviewed of $($BackupChats.Count)..."
+            if ($interactive -and ![Console]::IsOutputRedirected) {
+                Write-Progress -Activity 'Comparing chat histories' -Status "$reviewed of $($BackupChats.Count)" -PercentComplete (100*$reviewed/$BackupChats.Count)
             }
             try {
                 $backupEntries = $BackupChats[$id]
@@ -561,7 +561,6 @@ function New-CodexChatMergePlan {
                     })
                     continue
                 }
-                Write-Host 'Comparing an overlapping chat...'
                 $incoming = Get-ChatVersion $backup $id
                 $versionId = Get-VersionGuid "$id/history/$($incoming.Digest)"
                 if ($CurrentChats.ContainsKey($versionId)) {
@@ -615,6 +614,7 @@ function New-CodexChatMergePlan {
             }
         }
     } finally {
+        if ($interactive -and ![Console]::IsOutputRedirected) { Write-Progress -Activity 'Comparing chat histories' -Completed }
         foreach ($context in $check, $backup, $current) {
             if ($context.Index) {
                 Stop-CodexChatIndex $context.Index
@@ -622,7 +622,7 @@ function New-CodexChatMergePlan {
         }
     }
     if ($automation) { Write-Host "Preserved $automation chats with only background heartbeat differences." }
-    return [pscustomobject]@{ Changes = $plan.ToArray(); Skipped = $skipped; Excluded = $excluded }
+    return [pscustomobject]@{ Changes = $plan.ToArray(); Skipped = $skipped; Excluded = $excluded; Automation=$automation }
 }
 
 function Confirm-ParentRequirements($Result,$CurrentChats,$Scratch) {
