@@ -31,4 +31,4 @@ Before retrying, reset only the disposable profiles to their pre-merge snapshots
 
 ## v0.5.0 desktop validation
 
-The first host run at df6455d passed the visible T1 through T8 checks. T4 opened beside T1 before search. T3 retained its existing side conversation. The baseline did not have an individually pinned T3 thread, so test that case separately. Restart persistence, repeat and reverse merges, and preservation of an existing destination tab layout remain open.
+The first host run at df6455d passed the visible T1 through T8 checks. T4 opened beside T1 before search. T3 retained its existing side conversation. The baseline did not have an individually pinned T3 thread, so test that case separately. After restart, the repeat preview for the same VM backup proposed zero changes and no further conflicts. The menu appeared after staging cleanup. Reverse merging, explicit pin persistence and preservation of an existing destination tab layout remain open.
