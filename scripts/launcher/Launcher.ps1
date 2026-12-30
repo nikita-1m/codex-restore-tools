@@ -12,6 +12,7 @@ if ($Mode -eq '/preview') {
 . "$PSScriptRoot/Launcher-UI.ps1"
 . "$scriptsRoot/backup/DirectZip.ps1"
 . "$scriptsRoot/shared/Operation-Recovery.ps1"
+. "$scriptsRoot/chats/History-Recovery.ps1"
 . "$PSScriptRoot/Recovery-UI.ps1"
 Show-RecoveryMenu -Automatic
 Request-ZipCleanup $root
