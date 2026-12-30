@@ -472,7 +472,7 @@ function New-CodexChatMergePlan {
         foreach ($id in $BackupChats.Keys | Sort-Object) {
             $reviewed++
             if ($interactive -and ![Console]::IsOutputRedirected) {
-                Write-Progress -Activity 'Comparing chat histories' -Status "$reviewed of $($BackupChats.Count)" -PercentComplete (100*$reviewed/$BackupChats.Count)
+                Write-Progress -Activity 'Comparing chat histories' -Status "Reviewing $reviewed of $($BackupChats.Count) | $([int]$comparisonTimer.Elapsed.TotalSeconds)s elapsed | $skipped skipped" -PercentComplete (100*($reviewed-1)/$BackupChats.Count)
             }
             try {
                 $backupEntries = $BackupChats[$id]

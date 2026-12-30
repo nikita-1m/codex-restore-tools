@@ -303,7 +303,11 @@ try {
 } catch {
     Write-Warning "Could not initialize merge logging. $($_.Exception.Message)"
 }
-$cleanupLog = { param($message) Write-MergeLog $message }
+$cleanupLog = {
+    param($message)
+    if ($message -like 'Cleanup warning*') { $script:mergeWarnings.Add($message) }
+    Write-MergeLog $message
+}
 trap {
     Write-MergeLog "MERGE FAILED at $($_.InvocationInfo.ScriptName) line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)"
     break
@@ -352,6 +356,7 @@ $pendingRoot = Join-Path $codexRoot '.chat-merge-pending'
 $index = $null
 $workspace = $null
 $lease = $null
+$noChanges = $false
 try {
     $lease = Enter-RecoveryLock
     Assert-NoPendingRecovery
@@ -379,7 +384,10 @@ try {
     $warningTitles = Get-ChatWarningTitles @($codexRoot, $source)
     $backupTitles = Get-SavedChatTitles $source $scratch
     $localTitles = Get-SavedChatTitles $codexRoot $scratch
+    $comparisonTimer = [Diagnostics.Stopwatch]::StartNew()
+    Write-MergeLog "Comparing $($backupChats.Count) chat histories."
     $plan = New-CodexChatMergePlan $codexRoot $currentChats $backupChats $scratch $warningTitles $backupTitles $options $pending $source
+    Write-MergeLog "Comparison finished in $($comparisonTimer.ElapsedMilliseconds) ms."
     if ($interactive -and !(Resolve-MergeConflicts $plan $currentChats $backupChats $localTitles $backupTitles $selected.Origin $scratch)) {
         Write-MergeStatus 'Chat merge canceled.'
         return
@@ -439,7 +447,7 @@ try {
             Write-MergeWarning "No safe changes to apply. Keep the source backup."
             return
         }
-        Write-MergeStatus 'No chat versions to merge.'
+        $noChanges = $true
         return
     }
     if ($options.SkipPinRestore) { $SkipPinRestore=$true }
@@ -732,18 +740,10 @@ try {
         Clear-PreviousRecovery Group $run
         if ($extended -or $replaced) { Clear-PreviousRecovery History $run }
     }
-    if ($interactive) {
-        if ($failed -or $script:mergeWarnings.Count) { Show-MenuHeader 'MERGE COMPLETED WITH WARNINGS' Yellow }
-        else { Show-MenuHeader 'CHAT MERGE COMPLETE' Green }
-        Write-Host "Log: $script:mergeLog"
-        foreach ($note in $script:mergeWarnings | Select-Object -Last 6) { Write-Host $note -ForegroundColor Yellow }
-    }
-    if ($failed -or $script:mergeWarnings.Count) {
-        Write-MergeWarning "MERGE COMPLETED WITH WARNINGS. Extended: $extended. Replaced: $replaced. Imported: $($added.Count). $failed skipped or incomplete. Keep the source backup."
-    } else {
-        Write-MergeStatus "CHAT MERGE COMPLETE. Extended: $extended. Replaced: $replaced. Imported: $($added.Count)."
-    }
+
 } finally {
+    $cleanupTimer = [Diagnostics.Stopwatch]::StartNew()
+    if ($interactive) { Write-Host 'Cleaning up temporary chat files...' -ForegroundColor Cyan }
     try {
         if ($index) {
             try { Stop-CodexChatIndex $index } catch { Write-MergeWarning "Indexer cleanup failed. $($_.Exception.Message)" }
@@ -756,7 +756,24 @@ try {
         } finally {
             $lock.Dispose()
             if ($lease) { $lease.Dispose() }
-            if ($workspace) { Remove-BackupWorkspace $workspace -Log $cleanupLog }
+            if ($workspace) {
+                if ($interactive) { Write-Host 'Removing temporary backup files...' -ForegroundColor Cyan }
+                Remove-BackupWorkspace $workspace -Log $cleanupLog
+            }
         }
     }
+    Write-MergeLog "Cleanup finished in $($cleanupTimer.ElapsedMilliseconds) ms."
+    if ($noChanges) { Write-MergeStatus 'No chat versions to merge.' }
+}
+
+if ($interactive) {
+    if ($failed -or $script:mergeWarnings.Count) { Show-MenuHeader 'MERGE COMPLETED WITH WARNINGS' Yellow }
+    else { Show-MenuHeader 'CHAT MERGE COMPLETE' Green }
+    Write-Host "Log: $script:mergeLog"
+    foreach ($note in $script:mergeWarnings | Select-Object -Last 6) { Write-Host $note -ForegroundColor Yellow }
+}
+if ($failed -or $script:mergeWarnings.Count) {
+    Write-MergeWarning "MERGE COMPLETED WITH WARNINGS. Extended: $extended. Replaced: $replaced. Imported: $($added.Count). $failed skipped or incomplete. Keep the source backup."
+} else {
+    Write-MergeStatus "CHAT MERGE COMPLETE. Extended: $extended. Replaced: $replaced. Imported: $($added.Count)."
 }
