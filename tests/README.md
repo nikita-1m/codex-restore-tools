@@ -11,6 +11,17 @@ Each Test-*.ps1 suite runs in a new process. A failed assertion produces a nonze
 
 For release testing follow [Chat merge acceptance](acceptance/Chat-Merge.md). Record the commit, Windows and Codex versions, test ID, actual result and screenshot or log reference privately. An automated pass alone does not establish desktop behavior.
 
+## Isolated command replay
+
+Use trusted, verified archives with an installed codex.exe on PATH. Run the harness in a separate Windows PowerShell 5.1 process. It copies only selected session files into temporary profiles, redirects Codex, SQLite and LocalAppData, simulates closed apps in that process and skips project repair. Include all required parent IDs.
+
+```powershell
+.\tests\merge\Invoke-MergeReplay.ps1 -HostZip $beforeZip -BackupZip $vmZip -ChatIds @($parent,$child) -Repeat
+.\tests\merge\Invoke-MergeReplay.ps1 -HostZip $beforeZip -BackupZip $vmZip -ChatIds @($divergent) -UseBackup -Repeat
+```
+
+The second case expects a single independent conflict and simulates D, B and final confirmation. Neither replay exercises the installed desktop UI or the real user profile.
+
 ## Optional original-ID experiment
 
 Use trusted local ZIPs from the same starting state. Pick a main chat with one strictly longer active rollout in the incoming backup. Supply the IDs of its direct side chats to check their relationships too. Run in Windows PowerShell 5.1 with the installed Codex CLI available.

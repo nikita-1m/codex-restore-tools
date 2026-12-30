@@ -18,5 +18,9 @@ Create the changes below. Exit Codex on both machines. Back up and verify both s
 | T10 | Extend a segmented history and add two side chats at different points | Both children open with the correct inherited history |
 | T11 | Remove a project folder only on the VM | Preserve the host association on return without inventing a folder |
 | T12 | Cancel preview, then test a simulated verification failure in isolation | Cancellation leaves data unchanged. Failed verification preserves the previous history and links |
+| T13 | On separate copies, choose H, B and K for a conflict | H leaves the host alone, B uses the incoming history with a recovery copy, K preserves both with labels |
+| T14 | Decide the first conflict, then choose A on the second | Earlier choices remain and all outstanding conflicts keep both copies |
+| T15 | Review a conflict affecting a side chat | See affected links before confirmation. Block uncertain replacements and verify archived parents retain incompatible children |
+| T16 | Stop during replacement, then change the file before recovery | Automatic detection and U show the incident. Rollback refuses to overwrite the new content |
 
 Before retrying, reset only the disposable profiles to their pre-merge snapshots. Keep the original backups until all cases have been checked.

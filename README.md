@@ -12,7 +12,7 @@ I built this while automating desktop application tests. Each time I reverted a 
 | --- | --- | --- |
 | Save work before a rollback | **B** | Previews the sources, writes a ZIP and checks each archived file before publishing it. |
 | Recover a workspace | **R** to choose a backup (newest marked **(latest)**) | Previews the destinations, verifies the staged files, then replaces the selected folders. Keeps the previous folders for recovery. |
-| Combine chats from two machines | **C** | Compares conversation histories, skips duplicates and keeps both versions when they diverge. |
+| Combine chats from two machines | **C** | Compares histories, skips duplicates and lets you review conflicts. |
 | Reconnect chats to projects | **P** | Previews working folder fixes and can restore missing sidebar projects and pins. |
 
 **Merge or restore?** Choose **C** to keep working on the destination PC with chats from both machines. Choose **R** to replace entire folders with their backed-up versions. A chat merge leaves project files and sign-in settings in place.
@@ -42,7 +42,21 @@ Use **C** to bring conversations back while retaining host files. **R** replaces
 
 ## Bring VM chats back to your PC
 
-Suppose you started debugging a failure on your PC, then tried a different fix in the VM. If both copies of the chat have new messages, the merger keeps both conversations. If the VM simply continued the same chat, it imports the longer version and archives the shorter one.
+If both computers continued the same main chat independently, review the last user messages and timestamps before choosing **K** to keep both versions, **H** to keep the host or **B** to use the backup. **D** expands the excerpts, **A** keeps both for this conflict and all remaining ones, and **Q** cancels the merge. A final confirmation covers all choices. Using a backup path directly without the menu keeps both versions of a conflict.
+
+**K** labels both copies with their computer names. **B** saves a recovery copy before replacing a compatible local history. When dependent histories require the original parent, the preview can instead offer to archive that parent and activate a verified separate copy. If the tool cannot verify the relationships, replacement is unavailable. Keep the source backup until you have checked the desktop.
+
+When the incoming version simply continues the local chat, the merger can extend a single matching segment on a fixed local drive after checking an exact byte prefix and the conversation turns. This keeps the chat ID. Ambiguous extensions are skipped for review.
+
+### Recovery
+
+Choose **U** to inspect recovery records in `%LOCALAPPDATA%\Codex Backup and Restore\Recovery`. The launcher also checks for interruptions at startup. Close Codex before recovery. Review the affected paths first.
+
+- For an interrupted history replacement, rollback checks the saved hashes and refuses to overwrite subsequent edits. Interrupted folder restores can put previous folders back while retaining displaced folders under their staging names.
+- Other interruption records provide a review step. Check the operation log and retry unfinished imports from the same backup. ZIP staging cleanup is separate. A review acknowledgement does not undo changes.
+- Removing a completed record also removes its local rollback file. Keep independent verified backups. The tool does not provide a general undo of a completed merge or a transaction spanning all chat files and databases.
+
+See [testing instructions](tests/README.md) for isolated tests and desktop acceptance cases.
 
 1. Run **B** on the VM and note the backup timestamp. Run **B** on the host too, so you have a recovery point.
 2. On the host, open the same shared launcher. Press **C** and select the **VM backup** by computer name and timestamp.

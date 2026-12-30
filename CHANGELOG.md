@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add local recovery records and a **U** menu for interrupted operations, including rollback checks for replaced histories and restore folders.
+- Preserve original chat IDs for verified single-segment extensions. Compare divergent main chats before applying changes, show recent messages, and label separately kept versions by machine.
+- Preserve saved chat titles including older SQLite-only names. Report skipped imports as warnings and count history replacements separately.
+- Publish ZIP backups on network shares by moving the verified completion marker last.
+
 - Automatically update chat paths, project roots and sidebar locations when restoring under a different Windows profile. Preserve unavailable project references and report them without interrupting restore.
 - Show verification and restore progress, including the path migration step before activation.
 
