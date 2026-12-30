@@ -9,6 +9,8 @@ Use Windows PowerShell 5.1 and a Node.js runtime with node:sqlite on PATH. From 
 
 Each Test-*.ps1 suite runs in a new process. A failed assertion produces a nonzero exit code. Use synthetic, disposable data for automated tests. Keep real backups, logs, paths and databases out of Git. Run the focused tests after each change and the full suite before merging.
 
+The interruption suite starts a separate PowerShell process over temporary data and exits it during history replacement or restore activation. The parent checks that recovery can reacquire the lock and restore the original data. The storage suite simulates operating system error codes and free-space readings. It does not fill a drive or disconnect a share.
+
 For release testing follow [Chat merge acceptance](acceptance/Chat-Merge.md). Record the commit, Windows and Codex versions, test ID, actual result and screenshot or log reference privately. An automated pass alone does not establish desktop behavior.
 
 ## Isolated command replay

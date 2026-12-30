@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.5.0
+
+- Distinguish local and incoming conversations. Use **L** to keep the local history and **D** to view recent prompts and assistant excerpts.
+- Report cleanup before showing the final merge result. Read chat headers in blocks and record comparison and cleanup times in the log.
+- Explain disk-full and network share errors while retaining the system message where available.
+
 - Checkpoint related chats together and roll back the group on a failed child import. Show per-group progress and summarize the actions taken.
 - Recognize previously imported versions on return merges and skip confirmed heartbeat-only differences.
 - Repair standalone Codex workspaces and existing legacy Claude projects. Restore eligible side chat tabs without replacing a saved desktop layout.

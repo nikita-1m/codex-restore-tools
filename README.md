@@ -19,7 +19,7 @@ I built this while automating desktop application tests. Each time I reverted a 
 
 ## Quick start
 
-The direct ZIP workflow below is on the v0.5.0 development branch. The [v0.4.0 release](https://github.com/nikita-1m/codex-restore-tools/releases/tag/v0.4.0) still produces folders on the host.
+These instructions cover v0.5.0. Earlier v0.4.x launchers create folder backups on the host.
 
 You’ll need Windows, Windows PowerShell 5.1 and Robocopy. Chat merging also needs a compatible Codex installation.
 
@@ -42,7 +42,7 @@ Use **C** to bring conversations back while retaining host files. **R** replaces
 
 ## Bring VM chats back to your PC
 
-**LOCAL** is the computer running the merge. **INCOMING** is the computer that created the backup. If both computers continued the same main chat independently, review the last user messages and timestamps before choosing **K** to keep both versions, **L** to keep the local version or **B** to use the backup. **D** expands the excerpts, **A** keeps both for this conflict and all remaining ones, and **Q** cancels the merge. A final confirmation covers all choices. Using a backup path directly without the menu keeps both versions of a conflict.
+**LOCAL** is the computer running the merge. **INCOMING** is the computer that created the backup. If both computers continued the same main chat independently, review the last user messages and timestamps before choosing **K** to keep both versions, **L** to keep the local version or **B** to use the backup. **D** toggles a detailed view of up to 12 recent divergent turns with assistant reply excerpts, **A** keeps both for this conflict and all remaining ones, and **Q** cancels the merge. A final confirmation covers all choices. Wait for temporary file cleanup to finish before returning to the menu. Using a backup path directly without the menu keeps both versions of a conflict.
 
 **K** labels both copies with their computer names. **B** saves a recovery copy before replacing a compatible local history. When dependent histories require the original parent, the preview can instead offer to archive that parent and activate a verified separate copy. If the tool cannot verify the relationships, replacement is unavailable. Keep the source backup until you have checked the desktop.
 
