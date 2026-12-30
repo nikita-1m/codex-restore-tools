@@ -54,7 +54,7 @@ function Get-ReplacementPlan($Id,$Local,$Remote,$Scratch) {
         }
     }
     if ($incompatible -and ($compatible -or $incomingChildren)) {
-        throw 'Mixed side histories cannot be safely transferred. Keep both or keep the host.'
+        throw 'Mixed side histories cannot be safely transferred. Keep both or keep the local version.'
     }
     return @{
         Path=$here[0].File.FullName; Source=$there[0].File.FullName
@@ -69,7 +69,7 @@ function Show-ConflictReview($Item,$Number,$Total,$Label,$Computer,$Origin,$Plan
         if (![Console]::IsOutputRedirected) { Clear-Host }
         Write-Host "RESOLVE CHAT CONFLICT ($Number of $Total)" -ForegroundColor Cyan
         Write-Host "$Label   |   $($Item.Conflict.Common) shared turns"
-        $names=@("HOST - $Computer","BACKUP - $Origin")
+        $names=@("LOCAL - $Computer","INCOMING - $Origin")
         for ($i=0;$i -lt 2;$i++) {
             $side=$Item.Conflict.Sides[$i]
             $other=$Item.Conflict.Sides[1-$i]
@@ -93,13 +93,13 @@ function Show-ConflictReview($Item,$Number,$Total,$Label,$Computer,$Origin,$Plan
             Write-Host "Side links retained: $($Plan.Compatible). Incoming dependencies: $($Plan.Incoming)."
             if ($Plan.Incompatible) {
                 Write-Warning "B archives the original parent with $($Plan.Incompatible) dependent histories and imports the verified backup separately."
-            } else { Write-Host 'B replaces the host history after saving a recovery copy.' -ForegroundColor Yellow }
+            } else { Write-Host 'B replaces the local history after saving a recovery copy.' -ForegroundColor Yellow }
         } else { Write-Warning "B unavailable. $Reason" }
-        Write-Host 'K  Keep both     H  Keep host     B  Use backup     D  Toggle details'
+        Write-Host 'K  Keep both     L  Keep local     B  Use backup     D  Toggle details'
         Write-Host 'A  Keep both for this and all remaining conflicts     Q  Cancel merge'
         $answer=Read-Host 'Choose'
         if ($answer -eq 'D') { $details=!$details; continue }
-        if ($answer -in 'K','H','A','Q' -or ($Plan -and $answer -eq 'B')) { return $answer.ToUpperInvariant() }
+        if ($answer -in 'K','L','A','Q' -or ($Plan -and $answer -eq 'B')) { return $answer.ToUpperInvariant() }
     }
 }
 
@@ -124,7 +124,7 @@ function Resolve-MergeConflicts($Plan,$Local,$Remote,$LocalTitles,$BackupTitles,
         switch ($choice) {
             Q { return $false }
             A { $all=$true }
-            H { $item.Action='KeepHost' }
+            L { $item.Action='KeepLocal' }
             B {
                 $item.Name=$label
                 $item | Add-Member -NotePropertyName Update -NotePropertyValue $proposal
@@ -138,6 +138,6 @@ function Resolve-MergeConflicts($Plan,$Local,$Remote,$LocalTitles,$BackupTitles,
             }
         }
     }
-    $Plan.Changes=@($Plan.Changes | Where-Object Action -ne KeepHost)
+    $Plan.Changes=@($Plan.Changes | Where-Object Action -ne KeepLocal)
     return $true
 }

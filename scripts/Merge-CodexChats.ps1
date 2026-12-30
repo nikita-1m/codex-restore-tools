@@ -411,7 +411,7 @@ try {
             Set-MergeTitles $change $localTitles $backupTitles $env:COMPUTERNAME $selected.Origin
         }
         if ($change.HostName) {
-            Write-MergeStatus "  Rename host chat $($change.OriginalId) to $($change.HostName)"
+            Write-MergeStatus "  Rename local chat $($change.OriginalId) to $($change.HostName)"
             Write-MergeStatus "  Import separate chat as $($change.Name)"
         }
     }

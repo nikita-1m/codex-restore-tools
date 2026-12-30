@@ -42,7 +42,7 @@ Use **C** to bring conversations back while retaining host files. **R** replaces
 
 ## Bring VM chats back to your PC
 
-If both computers continued the same main chat independently, review the last user messages and timestamps before choosing **K** to keep both versions, **H** to keep the host or **B** to use the backup. **D** expands the excerpts, **A** keeps both for this conflict and all remaining ones, and **Q** cancels the merge. A final confirmation covers all choices. Using a backup path directly without the menu keeps both versions of a conflict.
+**LOCAL** is the computer running the merge. **INCOMING** is the computer that created the backup. If both computers continued the same main chat independently, review the last user messages and timestamps before choosing **K** to keep both versions, **L** to keep the local version or **B** to use the backup. **D** expands the excerpts, **A** keeps both for this conflict and all remaining ones, and **Q** cancels the merge. A final confirmation covers all choices. Using a backup path directly without the menu keeps both versions of a conflict.
 
 **K** labels both copies with their computer names. **B** saves a recovery copy before replacing a compatible local history. When dependent histories require the original parent, the preview can instead offer to archive that parent and activate a verified separate copy. If the tool cannot verify the relationships, replacement is unavailable. Keep the source backup until you have checked the desktop.
 
