@@ -8,13 +8,14 @@ if ($Mode -eq '/preview') {
     & "$scriptsRoot\Restore-Codex.ps1" -BackupRoot $root
     return
 }
-[IO.Directory]::CreateDirectory($root) | Out-Null
 . "$PSScriptRoot/Launcher-UI.ps1"
 . "$scriptsRoot/backup/DirectZip.ps1"
 . "$scriptsRoot/shared/Operation-Recovery.ps1"
 . "$scriptsRoot/chats/History-Recovery.ps1"
 . "$scriptsRoot/chats/Chat-Groups.ps1"
 . "$PSScriptRoot/Recovery-UI.ps1"
+try { [IO.Directory]::CreateDirectory($root) | Out-Null }
+catch { throw (Get-BackupFailureMessage $_.Exception) }
 Show-RecoveryMenu -Automatic
 Request-ZipCleanup $root
 while ($true) {
@@ -64,7 +65,7 @@ while ($true) {
     } catch {
         # Keep the recovery menu accessible after an operation fails.
         Show-MenuHeader "$($titles[$key]) FAILED" Red
-        Write-Host $_.Exception.GetBaseException().Message -ForegroundColor Red
+        Write-Host (Get-BackupFailureMessage $_.Exception) -ForegroundColor Red
     }
     Write-Host
     Write-MenuItem M 'Return to main menu'

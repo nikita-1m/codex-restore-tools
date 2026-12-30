@@ -18,6 +18,16 @@ function Get-BackupFailureMessage {
     # PowerShell wraps .NET constructor and method errors. Show the underlying cause.
     $cause = $Exception.GetBaseException()
     $message = Format-BackupPath $cause.Message
+    # Only classify Win32 storage errors. Preserve the original path and OS detail.
+    if (($cause.HResult -band -65536) -eq -2147024896) {
+        $code = $cause.HResult -band 65535
+        if ($code -in 39,112) {
+            return "Disk full. Free space on the temporary or backup drive and retry. $message"
+        }
+        if ($code -in 53,54,55,59,64,67,121,1201,1222,1231,1232,1236,2250) {
+            return "Network share unavailable. Reconnect the share and verify any partial backup before retrying. $message"
+        }
+    }
     if ($message -eq 'Source count changed') {
         return 'Files or folders were added or removed during backup. Stop changes to the source folders and retry.'
     }
