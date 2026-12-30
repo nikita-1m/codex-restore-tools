@@ -6,7 +6,7 @@ function New-ConflictSummary($LocalVersion,$RemoteVersion) {
         $tail=@($version.Messages | Select-Object -Skip $common)
         $messages=@($tail | Where-Object Text | ForEach-Object Text)
         $time=($tail | Where-Object Time | Select-Object -Last 1).Time
-        [pscustomobject]@{Count=$tail.Count;Time=$time;Messages=$messages}
+        [pscustomobject]@{Count=$tail.Count;Time=$time;Messages=$messages;Details=$tail}
     })
     return [pscustomobject]@{Common=$common;Sides=$sides}
 }
@@ -68,6 +68,7 @@ function Show-ConflictReview($Item,$Number,$Total,$Label,$Computer,$Origin,$Plan
     while ($true) {
         if (![Console]::IsOutputRedirected) { Clear-Host }
         Write-Host "RESOLVE CHAT CONFLICT ($Number of $Total)" -ForegroundColor Cyan
+        if ($details) { Write-Host 'DETAILED VIEW' -ForegroundColor Cyan }
         Write-Host "$Label   |   $($Item.Conflict.Common) shared turns"
         $names=@("LOCAL - $Computer","INCOMING - $Origin")
         for ($i=0;$i -lt 2;$i++) {
@@ -82,10 +83,16 @@ function Show-ConflictReview($Item,$Number,$Total,$Label,$Computer,$Origin,$Plan
             $unit=if ($side.Count -eq 1) { 'turn' } else { 'turns' }
             Write-Host "$($names[$i])   $date   $($side.Count) additional $unit" -ForegroundColor Cyan
             if (!$side.Messages.Count) { Write-Host '  No user text in these turns.' }
-            $limit=if ($details) { 12 } else { 3 }
-            foreach ($msg in $side.Messages | Select-Object -Last $limit) {
+            if ($details) {
+                foreach ($turn in $side.Details | Select-Object -Last 12) {
+                    if ($turn.Text) { Write-Host ("  You: " + ($turn.Text -replace '[\s\p{Cc}]+',' ').Trim()) }
+                    if ($turn.Reply) { Write-Host ("  Assistant: " + ($turn.Reply -replace '[\s\p{Cc}]+',' ').Trim()) }
+                }
+                continue
+            }
+            foreach ($msg in $side.Messages | Select-Object -Last 3) {
                 $text=($msg -replace '[\s\p{Cc}]+',' ').Trim()
-                if (!$details -and $text.Length -gt 140) { $text=$text.Substring(0,137)+'...' }
+                if ($text.Length -gt 140) { $text=$text.Substring(0,137)+'...' }
                 Write-Host "  $text"
             }
         }
@@ -95,7 +102,8 @@ function Show-ConflictReview($Item,$Number,$Total,$Label,$Computer,$Origin,$Plan
                 Write-Warning "B archives the original parent with $($Plan.Incompatible) dependent histories and imports the verified backup separately."
             } else { Write-Host 'B replaces the local history after saving a recovery copy.' -ForegroundColor Yellow }
         } else { Write-Warning "B unavailable. $Reason" }
-        Write-Host 'K  Keep both     L  Keep local     B  Use backup     D  Toggle details'
+        $toggle=if ($details) { 'Hide details' } else { 'Show details' }
+        Write-Host "K  Keep both     L  Keep local     B  Use backup     D  $toggle"
         Write-Host 'A  Keep both for this and all remaining conflicts     Q  Cancel merge'
         $answer=Read-Host 'Choose'
         if ($answer -eq 'D') { $details=!$details; continue }

@@ -688,7 +688,8 @@ function Get-CodexVersionTurns {
                         }
                     }
                 })
-                $Messages.Add([pscustomobject]@{Text=($texts -join ' ');Time=$turn.startedAt;Heartbeat=(Test-HeartbeatTurn $turn)})
+                $reply = @($turn.items | Where-Object { $_.type -eq 'agentMessage' -and $_.text } | Select-Object -Last 1 -ExpandProperty text)
+                $Messages.Add([pscustomobject]@{Reply=($reply -join ' ');Text=($texts -join ' ');Time=$turn.startedAt;Heartbeat=(Test-HeartbeatTurn $turn)})
             }
             $items = @(foreach ($item in $turn.items) {
                 $content = [ordered]@{}

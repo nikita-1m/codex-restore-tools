@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\..\..\scripts\chats\Chat-Conflicts.ps1"
 function Make-Version($text,$time) {
-    @{Turns=@('first',$text);Messages=@(@{Text='private shared text';Time=1},@{Text=$text;Time=$time})}
+    @{Turns=@('first',$text);Messages=@(@{Text='private shared text';Time=1},@{Text=$text;Time=$time;Reply="Reply to $text"})}
 }
 $summary=New-ConflictSummary (Make-Version 'local change' 2) (Make-Version 'VM change' 3)
 if ($summary.Common -ne 1 -or $summary.Sides[0].Messages.Count -ne 1 -or
@@ -24,9 +24,10 @@ function Resolve-Choices($inputKeys) {
 $case=Make-Plan
 if (!(Resolve-Choices @('D','l','A')) -or $case.Changes.Count -ne 2 -or
     $case.Changes[0].OriginalId -ne 'two') { throw 'Remaining shortcut changed a prior selection' }
-foreach ($label in "LOCAL - $env:COMPUTERNAME", 'INCOMING - VM', 'L  Keep local', 'B  Use backup') {
+foreach ($label in "LOCAL - $env:COMPUTERNAME", 'INCOMING - VM', 'L  Keep local', 'B  Use backup', 'D  Show details', 'D  Hide details', 'DETAILED VIEW', 'Assistant: Reply to VM change') {
     if (!($screen -clike "*$label*")) { throw "Missing conflict label $label" }
 }
+if ($screen -like '*private shared text*' -or @($screen -like '*Assistant:*').Count -ne 2) { throw 'Unexpected preview disclosure' }
 $case=Make-Plan
 if (Resolve-Choices @('K','Q')) { throw 'Cancel ignored' }
 $case=Make-Plan
