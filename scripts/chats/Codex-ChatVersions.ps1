@@ -53,13 +53,18 @@ function Read-RolloutHeader {
 
     $buffer = [IO.MemoryStream]::new()
     try {
+        # Leave the stream exactly at the first body byte for validation and branching.
+        $chunk = [byte[]]::new(16384)
         do {
-            $byte = $Stream.ReadByte()
-            if ($byte -lt 0 -or $buffer.Length -ge 4MB) {
+            $count = $Stream.Read($chunk, 0, $chunk.Length)
+            $end = [Array]::IndexOf($chunk, [byte]10, 0, $count)
+            $take = if ($end -lt 0) { $count } else { $end + 1 }
+            if (!$count -or $buffer.Length + $take -gt 4MB) {
                 throw 'Could not read a complete rollout header.'
             }
-            $buffer.WriteByte([byte]$byte)
-        } while ($byte -ne 10)
+            $buffer.Write($chunk, 0, $take)
+            if ($take -lt $count) { $null = $Stream.Seek($take - $count, [IO.SeekOrigin]::Current) }
+        } while ($end -lt 0)
         return [Text.UTF8Encoding]::new($false, $true).GetString($buffer.ToArray())
     } finally {
         $buffer.Dispose()
