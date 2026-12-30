@@ -26,7 +26,7 @@ You’ll need Windows, Windows PowerShell 5.1 and Robocopy. Chat merging also ne
 3. Press **B** to review the source folders, destination, estimated size and free space. Press **N** to add a label, **M** to go back or **B** to start. Wait for **BACKUP VERIFIED** before reverting the VM.
 4. On success, press **O** to open this backup or **L** to inspect its log. Press **M** for the main menu, where **V** verifies a saved backup, or **Q** to quit.
 
-Backup names include the date, time and computer name, for example `20261227-1530-W11COOP18-Before VM rollback`. At the rename prompt, Enter keeps the current name and `-` removes the label. A duplicate gets a suffix such as `-2`. The size estimate covers uncompressed source files. A VMware ZIP can differ in size and needs local staging space.
+Backup names include the date, time and computer name, for example `20260115-1530-DESKTOP-Before update`. At the rename prompt, Enter keeps the current name and `-` removes the label. A duplicate gets a suffix such as `-2`. The size estimate covers uncompressed source files. A VMware ZIP can differ in size and needs local staging space.
 
 The backup includes your Codex home, roaming app data and the `ChatGPT` and `Codex` folders under Documents, where present. **Keep backups private.** They can contain credentials, conversations and project files.
 
